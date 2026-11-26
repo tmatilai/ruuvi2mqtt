@@ -20,6 +20,7 @@ mod antenna;
 mod ble;
 mod gauge;
 mod gpio;
+mod install;
 mod led;
 mod mqtt;
 mod settings;
@@ -41,6 +42,7 @@ fn main() {
     );
     load_config();
     log::set_max_level(config::get().log_level);
+    install::log_rollback();
 
     let reset_reason = unsafe { sys::esp_reset_reason() };
 
@@ -181,6 +183,9 @@ const MQTT_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// How long to wait for the broker to acknowledge the publishes.
 const MQTT_ACK_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long an install may wait for the next chunk of the image.
+const INSTALL_STALL_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Hard cap on awake time. The Wi-Fi and MQTT steps have their own timeouts,
 /// but a task blocked on an event does not trip the task watchdog. In the
@@ -352,7 +357,22 @@ fn run(number: u32, nvs: Result<EspDefaultNvsPartition, EspError>) -> anyhow::Re
         DISCOVERY_PUBLISHED.store(1, Ordering::Relaxed);
     }
     anyhow::ensure!(!scan_failed, "BLE scan failed");
+    install::mark_valid();
+    if mqtt.start_install(INSTALL_STALL_TIMEOUT) {
+        // Each chunk moves the cycle timeout, so that a slow broker can
+        // finish the image.
+        mqtt.wait_install(INSTALL_STALL_TIMEOUT, extend_deadline)?;
+        if mqtt.finish_install() {
+            restart();
+        }
+    }
     Ok(())
+}
+
+/// Boots the new image.
+fn restart() -> ! {
+    info!("Restarting into the new image");
+    unsafe { sys::esp_restart() }
 }
 
 /// Scans all the time, and publishes each scan's readings and diagnostics while
@@ -433,6 +453,12 @@ fn run_continuous(
             CYCLES_FAILED.fetch_add(1, Ordering::Relaxed);
         } else {
             extend_deadline();
+            install::mark_valid();
+            // The event loop writes the image while the scans go on.
+            mqtt.start_install(INSTALL_STALL_TIMEOUT);
+            if mqtt.finish_install() {
+                restart();
+            }
         }
         led::set_failed(failed);
         web::cycle_done(failed);

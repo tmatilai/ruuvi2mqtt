@@ -68,6 +68,11 @@ This installs the pinned versions of `ldproxy`, `espflash`, `espup`, and the
 Xtensa Rust toolchain. Renovate bumps the pins in the `Makefile`, so re-run it
 after pulling.
 
+`make flash` also signs the image with `espsecure` and writes it with `esptool`,
+both from the Python environment that the first build installs for ESP-IDF.
+`make ota` needs `mosquitto_pub`, from Homebrew's `mosquitto` or Debian's
+`mosquitto-clients`.
+
 ## Configuration
 
 Environment variables set the configuration. `make flash` checks it and writes
@@ -253,6 +258,8 @@ wake.
 make flash               # build and flash the firmware and the configuration (the first build compiles ESP-IDF, so it is slow)
 make config              # write only the configuration
 make flash monitor       # build, flash, and open the serial monitor
+make ota BOARD=kitchen   # build and install the firmware over MQTT, see OTA updates
+make image               # build and sign the image only
 make build               # build only
 make monitor             # open the interactive serial monitor
 make log SECS=70         # print the serial output for 70 s, without prompts
@@ -273,6 +280,70 @@ All available targets:
 ```sh
 make help
 ```
+
+## OTA updates
+
+`make ota BOARD=<name>` builds the firmware, signs it, and installs it on the
+board over MQTT. The board installs only an image signed with a key that signed
+the image it runs.
+
+### The signing key
+
+`make flash`, `make image` and `make ota` sign the image with an RSA-3072 key.
+Create one with OpenSSL:
+
+```sh
+openssl genrsa -out signing-key.pem 3072
+```
+
+Set one of these:
+
+- `SIGNING_KEY`: the path of the key.
+- `SIGNING_KEY_CMD`: a command that prints the key, such as a password manager's
+  CLI: `pass show esp32/signing-key`. The key goes through a pipe, not a file.
+
+`make flash` signs the image too, so a board trusts the key of its last
+`make flash`.
+
+### Installing
+
+`make ota` connects to the board's broker with the board's `MQTT_*` settings,
+and publishes two retained messages:
+
+- The signed image, to `<base_topic>/firmware/board/<client_id>`.
+- The install command, `{"image": "<base_topic>/firmware/board/<client_id>"}`,
+  to `<base_topic>/firmware/install/<client_id>`.
+
+The board subscribes to its install command. After a successful cycle, it
+subscribes to the image, writes it to its other app partition as it arrives,
+checks the signature, and restarts into the new image. A board in the continuous
+mode keeps scanning meanwhile, and restarts after the first successful cycle
+once the image is complete. A board in the deep-sleep mode installs on its next
+wake. After an install or a failure, the board clears both messages, so that it
+doesn't install the image again and the broker doesn't keep it. It skips an
+image that it already runs.
+
+The board's MQTT user needs read and write access to `<base_topic>/firmware/#`.
+Without write access, the board can't clear the messages and receives the image
+again at every connect. The password is in `target/<chip>/ota/mosquitto_pub`
+only while `make ota` runs.
+
+A board that takes no OTA updates, such as one that runs older firmware, never
+clears the messages. Clear them with `mosquitto_pub -r -n -t <topic>`.
+
+### Rollback
+
+The bootloader keeps a new image once the image has completed a successful
+cycle. A reset before that boots the previous image again, such as the cycle
+timeout's restart or the deep sleep after a failed cycle. So a broker that is
+down at the first wake also reverts the update. The board then logs
+`The image in ota_<n> failed and was rolled back` at every boot until the next
+install. `make flash` writes ESP-IDF's bootloader, which does the rollback,
+instead of espflash's.
+
+The original ESP32 takes no OTA updates: it supports the signature scheme only
+from chip revision 3, and the image would not boot on an older chip.
+`make flash` doesn't sign its image.
 
 ## Status page
 
@@ -432,6 +503,12 @@ ESP-IDF [flash encryption][flash-enc] prevents this. Enable it with
 `CONFIG_SECURE_FLASH_ENC_ENABLED` in `sdkconfig.defaults`. It is off because the
 first boot with it burns eFuses irreversibly and changes how the board is
 flashed. Read the Espressif documentation before enabling it.
+
+Anyone with the signing key and publish access to a board's
+`<base_topic>/firmware/` topics can install firmware on the board, and that
+firmware can read the Wi-Fi and MQTT passwords. Without the key, such a
+publisher can still make the board install an older image signed with the same
+key, so restrict those topics with the broker's ACLs.
 
 The status page has no login. It only reads, and shows nothing secret, but
 anyone on the network can open it. The board takes an IPv6 address from the

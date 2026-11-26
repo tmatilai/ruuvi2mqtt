@@ -1,0 +1,3 @@
+[default.extend-words]
+# The MQTT broker and its clients, such as `mosquitto_pub`.
+mosquitto = "mosquitto"

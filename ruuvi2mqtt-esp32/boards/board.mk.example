@@ -9,6 +9,11 @@
 # Override chip type (default: esp32c6).
 # CHIP = esp32
 
+# The key that signs this board's images, instead of the environment's
+# (README.md, The signing key). Clear the other variable.
+# SIGNING_KEY = $(HOME)/keys/test-signing-key.pem
+# SIGNING_KEY_CMD =
+
 # Static IP configuration
 # export WIFI_IP = 192.168.1.50
 # export WIFI_GATEWAY = 192.168.1.1

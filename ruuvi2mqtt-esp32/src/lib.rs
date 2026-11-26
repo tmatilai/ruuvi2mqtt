@@ -8,6 +8,7 @@ pub mod diagnostics;
 pub mod homeassistant;
 pub mod led_pattern;
 pub mod mac;
+pub mod ota;
 pub mod payload;
 pub mod roam;
 pub mod scan;

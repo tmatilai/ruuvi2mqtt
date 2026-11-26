@@ -1,5 +1,5 @@
 //! The MQTT client: the connection, the publishes and their acknowledgements,
-//! and the discovery configs.
+//! the discovery configs, and the OTA updates' commands and images.
 
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
@@ -11,20 +11,31 @@ use esp_idf_svc::mqtt::client::{
     MqttClientConfiguration, QoS,
 };
 use esp_idf_svc::tls::X509;
-use log::{info, warn};
+use log::{error, info, warn};
 use ruuvi2mqtt_esp32::config;
 use ruuvi2mqtt_esp32::homeassistant::{self, Board, Mode};
+use ruuvi2mqtt_esp32::ota;
 use ruuvi2mqtt_esp32::payload;
 use ruuvi2mqtt_esp32::status::DISCOVERY_TOPIC;
 
+use crate::install::Download;
 use crate::system;
 
+/// How long clearing an install's command and image may take.
+const MQTT_CLEAR_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Events forwarded from the event-loop thread to [`Mqtt`].
-#[derive(Clone, Copy)]
 enum Event {
     Connected(Instant),
     Disconnected,
     Published(MessageId),
+    /// A new install command, `None` when it was cleared, or why it is
+    /// invalid.
+    Command(Result<Option<ota::Command>, String>),
+    /// More of the image is written.
+    Progress,
+    /// The image is installed, or the reason why not.
+    Installed(Result<(), String>),
 }
 
 /// MQTT client with its event loop running in a background thread.
@@ -41,6 +52,15 @@ pub struct Mqtt {
     discovery: Vec<(String, String)>,
     /// The last connect enqueued every discovery config.
     discovery_enqueued: bool,
+    install_topic: String,
+    /// The install command not yet carried out.
+    command: Option<ota::Command>,
+    /// Subscribed to the command's image on this connection.
+    image_subscribed: bool,
+    /// When the last chunk of the image arrived, or the subscribe to it.
+    last_chunk_at: Option<Instant>,
+    /// The outcome of the install, until [`Mqtt::finish_install`].
+    installed: Option<Result<(), String>>,
 }
 
 impl Mqtt {
@@ -88,6 +108,9 @@ impl Mqtt {
             username: config::get().mqtt_user.as_deref(),
             password: config::get().mqtt_password.as_deref(),
             keep_alive_interval: Some(Duration::from_secs(15)),
+            // An image arrives in chunks of this size.
+            buffer_size: 4096,
+            out_buffer_size: 1024,
             server_certificate: config::get().mqtt_ca.as_deref().map(X509::pem),
             crt_bundle_attach: crt_bundle_attach(),
             skip_cert_common_name_check: config::get().mqtt_tls_insecure,
@@ -106,10 +129,15 @@ impl Mqtt {
             (None, _) => info!("MQTT login: anonymous"),
         }
 
+        let install_topic = ota::install_topic(
+            config::get().mqtt_base_topic.as_str(),
+            config::get().mqtt_client_id.as_str(),
+        );
         let (tx, events) = mpsc::channel();
+        let topic = install_topic.clone();
         thread::Builder::new()
             .stack_size(8192)
-            .spawn(move || run_event_loop(connection, &tx))
+            .spawn(move || run_event_loop(connection, &tx, &topic))
             .context("Failed to spawn MQTT event-loop thread")?;
 
         Ok(Self {
@@ -124,6 +152,11 @@ impl Mqtt {
             },
             status_topic,
             discovery_enqueued: false,
+            install_topic,
+            command: None,
+            image_subscribed: false,
+            last_chunk_at: None,
+            installed: None,
         })
     }
 
@@ -182,8 +215,17 @@ impl Mqtt {
         match event {
             Event::Connected(at) => {
                 self.connected_at = Some(at);
-                // The tag names for the status page. A clean session
-                // forgets the subscription.
+                // A clean session forgets the subscriptions, so this
+                // subscribes again.
+                self.image_subscribed = false;
+                // Before the readings, so that a retained command arrives
+                // before their acknowledgements, which deep sleep waits for.
+                // Without signed apps, ESP-IDF would install any image.
+                #[cfg(esp_idf_secure_signed_on_update_no_secure_boot)]
+                if let Err(e) = self.client.subscribe(&self.install_topic, QoS::AtLeastOnce) {
+                    warn!("Failed to subscribe to {}: {e}", self.install_topic);
+                }
+                // The tag names for the status page.
                 if config::get().ble_scan_continuous {
                     if let Err(e) = self.client.subscribe(DISCOVERY_TOPIC, QoS::AtMostOnce) {
                         warn!("Failed to subscribe to {DISCOVERY_TOPIC}: {e}");
@@ -204,6 +246,114 @@ impl Mqtt {
             }
             Event::Disconnected => self.connected_at = None,
             Event::Published(id) => self.pending.retain(|&p| p != id),
+            // A reconnect redelivers the command. After an install, only the
+            // restart is left.
+            Event::Command(_) if matches!(self.installed, Some(Ok(()))) => {}
+            Event::Command(Ok(command)) => {
+                self.command = command;
+                self.image_subscribed = false;
+                self.installed = None;
+            }
+            Event::Command(Err(e)) => {
+                self.command = None;
+                self.installed = Some(Err(e));
+            }
+            Event::Progress => self.last_chunk_at = Some(Instant::now()),
+            Event::Installed(result) => self.installed = Some(result),
+        }
+    }
+
+    /// Subscribes to the image of a pending install command, and returns
+    /// whether there is one. Fails the install when no chunk of the image has
+    /// arrived within `stall`. Call it once the firmware is marked valid: the
+    /// event loop writes the image as soon as it arrives.
+    pub fn start_install(&mut self, stall: Duration) -> bool {
+        while let Ok(event) = self.events.try_recv() {
+            self.handle(event);
+        }
+        if self.installed.is_none()
+            && self.image_subscribed
+            && self.last_chunk_at.is_some_and(|at| at.elapsed() > stall)
+        {
+            self.installed = Some(Err(stalled(stall)));
+        }
+        if self.installed.is_some() {
+            return true;
+        }
+        if self.command.is_none() {
+            return false;
+        }
+        self.subscribe_image();
+        true
+    }
+
+    /// Subscribes to the command's image once per command and connection:
+    /// each subscribe redelivers the retained image from its start.
+    fn subscribe_image(&mut self) {
+        let Some(command) = &self.command else {
+            return;
+        };
+        if self.image_subscribed || self.connected_at.is_none() {
+            return;
+        }
+        info!("Install command: image on {}", command.image);
+        match self.client.subscribe(&command.image, QoS::AtLeastOnce) {
+            Ok(_) => {
+                self.image_subscribed = true;
+                self.last_chunk_at = Some(Instant::now());
+            }
+            Err(e) => warn!("Failed to subscribe to {}: {e}", command.image),
+        }
+    }
+
+    /// Waits for the install to end, as long as the image keeps arriving.
+    /// `progress` runs on each chunk.
+    pub fn wait_install(&mut self, stall: Duration, progress: impl Fn()) -> anyhow::Result<()> {
+        while self.installed.is_none() {
+            match self.events.recv_timeout(stall) {
+                Ok(event) => {
+                    if matches!(event, Event::Progress) {
+                        progress();
+                    }
+                    self.handle(event);
+                    self.subscribe_image();
+                }
+                Err(RecvTimeoutError::Timeout) => self.installed = Some(Err(stalled(stall))),
+                Err(RecvTimeoutError::Disconnected) => bail!("MQTT event loop ended"),
+            }
+        }
+        Ok(())
+    }
+
+    /// Clears the command and the image of an install that has ended, so that
+    /// it doesn't run again and the broker doesn't keep the image. Returns
+    /// whether the new image is ready to boot.
+    pub fn finish_install(&mut self) -> bool {
+        let Some(result) = self.installed.take() else {
+            return false;
+        };
+        let image = self.command.take().map(|command| command.image);
+        if let Some(image) = &image {
+            let _ = self.client.unsubscribe(image);
+        }
+        for topic in std::iter::once(&self.install_topic).chain(&image) {
+            match self.client.publish(topic, QoS::AtLeastOnce, true, &[]) {
+                Ok(id) => self.pending.push(id),
+                Err(e) => warn!("Failed to clear {topic}: {e}"),
+            }
+        }
+        if let Err(e) = self.wait_published(MQTT_CLEAR_TIMEOUT) {
+            warn!("{e:#}");
+        }
+        match result {
+            Ok(()) => {
+                info!("The new image is installed");
+                true
+            }
+            Err(e) => {
+                error!("The install failed: {e}");
+                false
+            }
         }
     }
 
@@ -231,6 +381,10 @@ impl Mqtt {
     pub fn discovery_published(&self) -> bool {
         self.discovery_enqueued
     }
+}
+
+fn stalled(stall: Duration) -> String {
+    format!("No more of the image within {}s", stall.as_secs())
 }
 
 fn discovery_configs(status_topic: &str) -> Vec<(String, String)> {
@@ -275,7 +429,12 @@ fn crt_bundle_attach(
 
 /// Drives the MQTT event loop to keep the connection alive, and forwards the
 /// events [`Mqtt`] waits for.
-fn run_event_loop(mut connection: EspMqttConnection, events: &mpsc::Sender<Event>) {
+fn run_event_loop(
+    mut connection: EspMqttConnection,
+    events: &mpsc::Sender<Event>,
+    install_topic: &str,
+) {
+    let mut install = Install::default();
     while let Ok(event) = connection.next() {
         let event = match event.payload() {
             EventPayload::Connected(_) => {
@@ -294,8 +453,47 @@ fn run_event_loop(mut connection: EspMqttConnection, events: &mpsc::Sender<Event
                 data,
                 details: Details::Complete,
                 ..
+            } if topic == install_topic => {
+                let command = ota::Command::parse(data);
+                install = Install {
+                    image: command
+                        .as_ref()
+                        .ok()
+                        .and_then(Option::as_ref)
+                        .map(|c| c.image.clone()),
+                    download: None,
+                };
+                Event::Command(command)
+            }
+            EventPayload::Received {
+                topic,
+                data,
+                details,
+                ..
+            } if install.receives(topic) => match install.receive(topic.is_some(), data, details) {
+                Some(event) => event,
+                None => continue,
+            },
+            EventPayload::Received {
+                topic: Some(topic),
+                data,
+                details: Details::Complete,
+                ..
             } => {
                 crate::web::discovery(topic, data);
+                continue;
+            }
+            // The serial port can't keep up with an image's data.
+            EventPayload::Received {
+                topic,
+                data,
+                details,
+                ..
+            } => {
+                log::debug!(
+                    "MQTT message on {topic:?}: {} bytes, {details:?}",
+                    data.len()
+                );
                 continue;
             }
             other => {
@@ -307,4 +505,75 @@ fn run_event_loop(mut connection: EspMqttConnection, events: &mpsc::Sender<Event
         let _ = events.send(event);
     }
     warn!("MQTT event loop ended");
+}
+
+/// The event loop's side of an install: the image topic of the current
+/// command, and the image being written.
+#[derive(Default)]
+struct Install {
+    image: Option<String>,
+    download: Option<Download>,
+}
+
+impl Install {
+    /// Returns whether a message is a chunk of the image. Only an image's
+    /// first chunk has the topic.
+    fn receives(&self, topic: Option<&str>) -> bool {
+        match topic {
+            Some(topic) => self.image.as_deref() == Some(topic),
+            None => self.download.is_some(),
+        }
+    }
+
+    /// Writes a chunk of the image, and returns the event for [`Mqtt`], if
+    /// any. A `first` chunk starts the image over: the broker redelivers it
+    /// from the start after a reconnect.
+    fn receive(&mut self, first: bool, data: &[u8], details: Details) -> Option<Event> {
+        if first {
+            self.download = None;
+        }
+        let size = match details {
+            Details::Complete => data.len(),
+            Details::InitialChunk(chunk) => chunk.total_data_size,
+            Details::SubsequentChunk(_) => 0,
+        };
+        let result = if self.download.is_none() {
+            // An empty retained message: the image was cleared.
+            if data.is_empty() {
+                return None;
+            }
+            match Download::start(size, data) {
+                Ok(None) => Err(anyhow::anyhow!("The board already runs this image")),
+                Ok(Some(download)) => {
+                    self.download = Some(download);
+                    self.write(data)
+                }
+                Err(e) => Err(e),
+            }
+        } else {
+            self.write(data)
+        };
+        match result {
+            Ok(false) => Some(Event::Progress),
+            Ok(true) => {
+                let finished = self.download.take().map(Download::finish);
+                self.image = None;
+                Some(Event::Installed(
+                    finished.unwrap_or(Ok(())).map_err(|e| format!("{e:#}")),
+                ))
+            }
+            Err(e) => {
+                self.download = None;
+                self.image = None;
+                Some(Event::Installed(Err(format!("{e:#}"))))
+            }
+        }
+    }
+
+    fn write(&mut self, data: &[u8]) -> anyhow::Result<bool> {
+        match &mut self.download {
+            Some(download) => download.write(data),
+            None => Ok(false),
+        }
+    }
 }
