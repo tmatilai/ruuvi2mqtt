@@ -4,8 +4,9 @@
 #
 #   ci-image.sh <chip> <commit> <file>
 #
-# <commit> is anything that GitHub resolves to a commit, such as a SHA or a
-# branch. GITHUB_REPO names the repository, by default the checkout's.
+# <commit> is a commit that the checkout's git knows, such as HEAD, a branch or
+# a SHA, or else one that GitHub knows. GITHUB_REPO names the repository, by
+# default the checkout's.
 set -euo pipefail
 
 die() {
@@ -18,8 +19,16 @@ chip=$1 commit=$2 file=$3
 command -v gh >/dev/null || die "gh not found: make ota COMMIT= downloads CI's firmware with the GitHub CLI"
 repo=${GITHUB_REPO:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}
 
-sha=$(gh api "repos/$repo/commits/$commit" --jq .sha 2>/dev/null) ||
-  die "No commit $commit in $repo"
+# The checkout's git first, so that HEAD and a branch mean the checkout's.
+if local=$(git rev-parse --verify --quiet --end-of-options "$commit^{commit}" 2>/dev/null); then
+  missing="Commit $local isn't in $repo: push it first"
+  commit=$local
+else
+  missing="No commit $commit in the checkout or in $repo"
+fi
+read -r sha subject < <(gh api "repos/$repo/commits/$commit" \
+  --jq '.sha + " " + (.commit.message | split("\n")[0])' 2>/dev/null) ||
+  die "$missing"
 # Only the repository's own runs: a fork's pull request runs the fork's code.
 run=$(gh api "repos/$repo/actions/workflows/ci.yml/runs?head_sha=$sha" \
   --jq "[.workflow_runs[] | select(.head_repository.full_name == \"$repo\")]
@@ -38,4 +47,4 @@ trap 'rm -rf "$dir"' EXIT
 gh run download "$run" --repo "$repo" --name "firmware-$chip" --dir "$dir" 2>/dev/null ||
   die "No $chip firmware in $url: CI builds it for esp32c5, esp32c6 and esp32s3, and keeps it for 30 days"
 mv "$dir/ruuvi2mqtt-esp32" "$file"
-echo "CI's $chip firmware of $sha, from $url"
+echo "CI's $chip firmware of ${sha:0:7} ($subject), from $url"
