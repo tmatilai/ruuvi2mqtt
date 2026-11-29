@@ -334,10 +334,12 @@ clears the messages. Clear them with `mosquitto_pub -r -n -t <topic>`.
 
 ### CI's firmware
 
-`make ota BOARD=<name> COMMIT=<commit>` installs CI's firmware of a commit, a
-SHA or a branch, instead of building it. It signs the image on the computer, so
-CI holds no key, and needs the GitHub CLI `gh`. For a pull request, CI builds
-the merge with its base branch, and the board reports that merge commit.
+`make ota BOARD=<name> COMMIT=<commit>` installs CI's firmware of a pushed
+commit instead of building it. The checkout's git resolves `<commit>`, such as
+`HEAD` or a branch, and GitHub resolves what the checkout doesn't know. It signs
+the image on the computer, so CI holds no key, and needs the GitHub CLI `gh`.
+For a pull request, CI builds the merge with its base branch, and the board
+reports that merge commit.
 
 ### Rollback
 
