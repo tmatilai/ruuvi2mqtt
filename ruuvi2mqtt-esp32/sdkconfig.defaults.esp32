@@ -1,0 +1,2 @@
+# No signed apps, so no OTA updates (README.md, OTA updates).
+CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=n

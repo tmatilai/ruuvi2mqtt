@@ -44,10 +44,11 @@ the ESP toolchain (`make setup`); CI builds it for ESP32-C5, ESP32-C6 and
 ESP32-S3.
 
 Attached boards: `make boards` lists them, `make flash BOARD=<name>` flashes
-one, and `make log BOARD=<name> SECS=70` prints its serial output.
-`make monitor` is interactive, so don't use it. Identifying an unregistered
-board behind a USB-UART bridge resets it, so ask before touching boards that may
-be running tests.
+one, and `make log BOARD=<name> SECS=70` prints its serial output. `make flash`
+and `make ota` sign the image with `SIGNING_KEY` or `SIGNING_KEY_CMD` (the
+firmware README, The signing key). `make monitor` is interactive, so don't use
+it. Identifying an unregistered board behind a USB-UART bridge resets it, so ask
+before touching boards that may be running tests.
 
 ## Test bed checker (`checker/`)
 
@@ -90,9 +91,9 @@ builds for ESP32-C5, ESP32-C6 and ESP32-S3. For the Air simulator, only fmt, and
 clippy and the unit tests on the host.
 
 Not covered: no MQTT broker, no Bluetooth hardware, and no ESP32 runtime.
-Runtime behavior in `mqtt.rs`, `ruuvi/listener.rs`, `wifi.rs`, and `ble.rs`, as
-well as YAML config parsing beyond the trycmd cases, is verified manually and on
-the test bed with the checker.
+Runtime behavior in `mqtt.rs`, `ruuvi/listener.rs`, `wifi.rs`, `ble.rs`, and
+`install.rs`, as well as YAML config parsing beyond the trycmd cases, is
+verified manually and on the test bed with the checker.
 
 ## Terms
 

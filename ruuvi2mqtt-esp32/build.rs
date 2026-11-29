@@ -12,6 +12,9 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(esp_idf_soc_wifi_support_5g)");
     // Set by esp-idf-sys on chips with a USB port of their own. main.rs checks it.
     println!("cargo:rustc-check-cfg=cfg(esp_idf_soc_usb_serial_jtag_supported)");
+    // Set by esp-idf-sys when ESP-IDF checks an update's signature. mqtt.rs
+    // checks it.
+    println!("cargo:rustc-check-cfg=cfg(esp_idf_secure_signed_on_update_no_secure_boot)");
 
     // The package version plus the git commit, so the diagnostics show
     // exactly what a board was flashed with.

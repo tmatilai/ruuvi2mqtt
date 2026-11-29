@@ -6,7 +6,7 @@
 #
 # Auto-detection runs only for targets that need it and only when
 # boards/boards.conf exists. ESPFLASH_PORT limits it to one port.
-BOARD_TARGETS := all lint build flash config monitor log
+BOARD_TARGETS := all lint build image flash config ota monitor log
 # The targets that talk to the board. They get its port in ESPFLASH_PORT.
 PORT_TARGETS := flash config monitor log
 BOARDS_SH = ESPFLASH_PORT='$(ESPFLASH_PORT)' WAIT='$(WAIT)' ./boards.sh
@@ -23,6 +23,13 @@ ifneq ($(origin DEVICE),undefined)
 endif
 ifneq ($(wildcard devices/devices.conf devices/*.mk),)
   $(error devices/ is now boards/. Move the files: mv devices/*.mk boards/; mv devices/devices.conf boards/boards.conf)
+endif
+
+# An update over MQTT needs no attached board, so it never auto-detects one.
+ifneq ($(filter ota,$(MAKECMDGOALS)),)
+  ifeq ($(BOARD),)
+    $(error BOARD is required: the board to update, as in make ota BOARD=kitchen)
+  endif
 endif
 
 ifneq ($(filter $(BOARD_TARGETS),$(MAKECMDGOALS)),)
@@ -89,6 +96,9 @@ else ifeq ($(CHIP),esp32s3)
   TOOLCHAIN := +esp
 else
   $(error Unsupported CHIP=$(CHIP). Use: esp32, esp32c3, esp32c5, esp32c6, esp32s3)
+endif
+ifneq ($(and $(filter ota,$(MAKECMDGOALS)),$(filter esp32,$(CHIP))),)
+  $(error The original ESP32 takes no OTA updates, see README.md)
 endif
 
 export MCU := $(CHIP)
@@ -175,7 +185,50 @@ build: esp-idf-sys-config ## Build the firmware (release)
 	$(CARGO) build --release --target $(TARGET) --bin ruuvi2mqtt-esp32
 
 CONFIG_FILE = $(CARGO_TARGET_DIR)/config.bin
-CONFIG_OFFSET := $(shell awk -F, '$$1 == "config" { gsub(/ /, "", $$4); print $$4 }' partitions.csv)
+# $(call partition,<name>,<column>): 4 is the offset, 5 the size.
+partition = $(shell awk -F, '$$1 == "$(1)" { gsub(/ /, "", $$$(2)); print $$$(2) }' partitions.csv)
+CONFIG_OFFSET := $(call partition,config,4)
+
+# --- Signed images (README.md, OTA updates) ----------------------------------
+# The newest ESP-IDF build: its bootloader, its sdkconfig.h, and the Python
+# environment that has espsecure and esptool. Cargo's build directory has
+# esp-idf-sys-<hash>/ in its older layout and esp-idf-sys/<hash>/ in its newer
+# one.
+IDF_BUILD = $(patsubst %/bootloader/bootloader.bin,%,$(shell ls -t \
+  $(CARGO_TARGET_DIR)/$(TARGET)/release/build/esp-idf-sys-*/out/build/bootloader/bootloader.bin \
+  $(CARGO_TARGET_DIR)/$(TARGET)/release/build/esp-idf-sys/*/out/build/bootloader/bootloader.bin \
+  2>/dev/null | head -1))
+IDF_PYTHON = $(dir $(shell sed -n 's/^PYTHON:[A-Z]*=//p' $(IDF_BUILD)/CMakeCache.txt 2>/dev/null))
+IDF_PYTHON_MISSING = $(if $(IDF_PYTHON),,$(error No ESP-IDF build with a Python environment in $(CARGO_TARGET_DIR)/$(TARGET)/release/build))
+ESPSECURE = $(IDF_PYTHON)espsecure
+ESPTOOL = $(IDF_PYTHON)esptool $(if $(ESPFLASH_PORT),--port $(ESPFLASH_PORT)) $(if $(ESPFLASH_BAUD),--baud $(ESPFLASH_BAUD))
+ELF = $(CARGO_TARGET_DIR)/$(TARGET)/release/ruuvi2mqtt-esp32
+IMAGE = $(CARGO_TARGET_DIR)/firmware.bin
+PARTITION_TABLE = $(CARGO_TARGET_DIR)/partitions.bin
+OTADATA_BLANK = $(CARGO_TARGET_DIR)/otadata.bin
+OTA_DIR = $(CARGO_TARGET_DIR)/ota
+
+.PHONY: image
+image: build ## Build and sign the firmware image, with SIGNING_KEY or SIGNING_KEY_CMD
+ifeq ($(CHIP),esp32)
+	@# No signed apps on the original ESP32 (README.md, OTA updates).
+	espflash save-image --chip $(CHIP) $(ELF) $(IMAGE)
+else
+ifeq ($(SIGNING_KEY)$(SIGNING_KEY_CMD),)
+	$(error SIGNING_KEY or SIGNING_KEY_CMD is required: the path of the RSA-3072 key that signs the image, or a command that prints the key, see README.md)
+endif
+ifneq ($(and $(SIGNING_KEY),$(SIGNING_KEY_CMD)),)
+	$(error Set only one of SIGNING_KEY and SIGNING_KEY_CMD. A board's .mk file can clear the other one, as in SIGNING_KEY_CMD =)
+endif
+	$(IDF_PYTHON_MISSING)
+	espflash save-image --chip $(CHIP) $(ELF) $(IMAGE).unsigned
+ifdef SIGNING_KEY_CMD
+	@# A pipe, so that the key isn't written to a file.
+	$(SIGNING_KEY_CMD) | $(ESPSECURE) sign-data --version 2 --keyfile /dev/stdin --output $(IMAGE) $(IMAGE).unsigned
+else
+	$(ESPSECURE) sign-data --version 2 --keyfile '$(SIGNING_KEY)' --output $(IMAGE) $(IMAGE).unsigned
+endif
+endif
 
 # Fails on an invalid configuration before anything is flashed.
 .PHONY: config-file
@@ -184,14 +237,33 @@ config-file:
 	$(HOST_CARGO) run --quiet $(HOST_TARGET) --bin ruuvi2mqtt-config -- $(CHIP) $(CONFIG_FILE)
 
 .PHONY: flash
-flash: build config-file ## Build and flash the firmware and the configuration (`make flash monitor` to watch it)
-	espflash flash --non-interactive --partition-table partitions.csv --erase-parts otadata \
-	  $(CARGO_TARGET_DIR)/$(TARGET)/release/ruuvi2mqtt-esp32
-	espflash write-bin --non-interactive $(CONFIG_OFFSET) $(CONFIG_FILE)
+flash: image config-file ## Build, sign and flash the firmware and the configuration (`make flash monitor` to watch it)
+	espflash partition-table --to-binary -o $(PARTITION_TABLE) partitions.csv
+	@head -c $$(($(call partition,otadata,5))) /dev/zero | LC_ALL=C tr '\0' '\377' >$(OTADATA_BLANK)
+	$(IDF_PYTHON_MISSING)
+	@# ESP-IDF's bootloader, for the rollback. A blank otadata boots ota_0.
+	@offset() { sed -n "s/^#define $$1 //p" $(IDF_BUILD)/config/sdkconfig.h; }; \
+	set -x; $(ESPTOOL) --chip $(CHIP) write-flash --flash-size detect \
+	  $$(offset CONFIG_BOOTLOADER_OFFSET_IN_FLASH) $(IDF_BUILD)/bootloader/bootloader.bin \
+	  $$(offset CONFIG_PARTITION_TABLE_OFFSET) $(PARTITION_TABLE) \
+	  $(call partition,otadata,4) $(OTADATA_BLANK) \
+	  $(CONFIG_OFFSET) $(CONFIG_FILE) \
+	  $(call partition,ota_0,4) $(IMAGE)
 
 .PHONY: config
 config: config-file ## Write only the configuration, without building the firmware
 	espflash write-bin --non-interactive $(CONFIG_OFFSET) $(CONFIG_FILE)
+
+.PHONY: ota
+ota: image ## Build, sign and install the firmware over MQTT on BOARD
+	@# Not CONFIG_FILE, which holds what `make flash` or `make config` last wrote.
+	$(HOST_CARGO) run --quiet $(HOST_TARGET) --bin ruuvi2mqtt-config -- $(CHIP) $(OTA_DIR)/config.bin --ota $(OTA_DIR)
+	@trap 'rm -f $(OTA_DIR)/mosquitto_pub' EXIT; set -e; \
+	{ read -r image; read -r install; read -r command; } <$(OTA_DIR)/install; \
+	echo "Publishing $(IMAGE) to $$image"; \
+	XDG_CONFIG_HOME=$(OTA_DIR) mosquitto_pub -q 1 -r -t "$$image" -f $(IMAGE); \
+	XDG_CONFIG_HOME=$(OTA_DIR) mosquitto_pub -q 1 -r -t "$$install" -m "$$command"; \
+	echo "Published the install command to $$install"
 
 .PHONY: monitor
 monitor: ## Open the interactive serial monitor
