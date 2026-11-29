@@ -208,6 +208,15 @@ jobs:
       - name: Build firmware
         run: cd ruuvi2mqtt-esp32 && cargo build --release --locked --target "$TARGET" --bin ruuvi2mqtt-esp32
 
+      # For `make ota COMMIT=`, which signs it (ruuvi2mqtt-esp32/README.md).
+      - name: Upload firmware
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: firmware-${{ matrix.chip }}
+          path: ruuvi2mqtt-esp32/target/${{ matrix.target }}/release/ruuvi2mqtt-esp32
+          if-no-files-found: error
+          retention-days: 30
+
   test-checker:
     name: Test (checker)
     runs-on: ubuntu-latest

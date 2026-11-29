@@ -259,6 +259,7 @@ make flash               # build and flash the firmware and the configuration (t
 make config              # write only the configuration
 make flash monitor       # build, flash, and open the serial monitor
 make ota BOARD=kitchen   # build and install the firmware over MQTT, see OTA updates
+make ota BOARD=kitchen COMMIT=main   # install CI's firmware of a commit instead
 make image               # build and sign the image only
 make build               # build only
 make monitor             # open the interactive serial monitor
@@ -330,6 +331,13 @@ only while `make ota` runs.
 
 A board that takes no OTA updates, such as one that runs older firmware, never
 clears the messages. Clear them with `mosquitto_pub -r -n -t <topic>`.
+
+### CI's firmware
+
+`make ota BOARD=<name> COMMIT=<commit>` installs CI's firmware of a commit, a
+SHA or a branch, instead of building it. It signs the image on the computer, so
+CI holds no key, and needs the GitHub CLI `gh`. For a pull request, CI builds
+the merge with its base branch, and the board reports that merge commit.
 
 ### Rollback
 

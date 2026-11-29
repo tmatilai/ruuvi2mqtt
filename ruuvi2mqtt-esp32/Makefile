@@ -208,27 +208,47 @@ PARTITION_TABLE = $(CARGO_TARGET_DIR)/partitions.bin
 OTADATA_BLANK = $(CARGO_TARGET_DIR)/otadata.bin
 OTA_DIR = $(CARGO_TARGET_DIR)/ota
 
-.PHONY: image
-image: build ## Build and sign the firmware image, with SIGNING_KEY or SIGNING_KEY_CMD
-ifeq ($(CHIP),esp32)
-	@# No signed apps on the original ESP32 (README.md, OTA updates).
-	espflash save-image --chip $(CHIP) $(ELF) $(IMAGE)
+# Signs $(IMAGE).unsigned into $(IMAGE) (README.md, The signing key). The key
+# that SIGNING_KEY_CMD prints stays in a shell variable, not in a file.
+ifneq ($(SIGNING_KEY_CMD),)
+SIGN = key=$$($(SIGNING_KEY_CMD)) && [ -n "$$key" ] || \
+	  { echo 'SIGNING_KEY_CMD printed no key' >&2; exit 1; }; \
+	printf '%s\n' "$$key" | $(ESPSECURE) sign-data --version 2 --keyfile /dev/stdin --output $(IMAGE) $(IMAGE).unsigned
 else
+SIGN = $(ESPSECURE) sign-data --version 2 --keyfile '$(SIGNING_KEY)' --output $(IMAGE) $(IMAGE).unsigned
+endif
+
+# Fails before the build when the key settings can't sign.
+.PHONY: signing-key
+signing-key:
+ifneq ($(CHIP),esp32)
 ifeq ($(SIGNING_KEY)$(SIGNING_KEY_CMD),)
 	$(error SIGNING_KEY or SIGNING_KEY_CMD is required: the path of the RSA-3072 key that signs the image, or a command that prints the key, see README.md)
 endif
 ifneq ($(and $(SIGNING_KEY),$(SIGNING_KEY_CMD)),)
 	$(error Set only one of SIGNING_KEY and SIGNING_KEY_CMD. A board's .mk file can clear the other one, as in SIGNING_KEY_CMD =)
 endif
+endif
+
+.PHONY: image
+image: signing-key build ## Build and sign the firmware image, with SIGNING_KEY or SIGNING_KEY_CMD
+ifeq ($(CHIP),esp32)
+	@# No signed apps on the original ESP32 (README.md, OTA updates).
+	espflash save-image --chip $(CHIP) $(ELF) $(IMAGE)
+else
 	$(IDF_PYTHON_MISSING)
 	espflash save-image --chip $(CHIP) $(ELF) $(IMAGE).unsigned
-ifdef SIGNING_KEY_CMD
-	@# A pipe, so that the key isn't written to a file.
-	$(SIGNING_KEY_CMD) | $(ESPSECURE) sign-data --version 2 --keyfile /dev/stdin --output $(IMAGE) $(IMAGE).unsigned
-else
-	$(ESPSECURE) sign-data --version 2 --keyfile '$(SIGNING_KEY)' --output $(IMAGE) $(IMAGE).unsigned
+	$(SIGN)
 endif
-endif
+
+# CI's firmware of COMMIT, for `make ota COMMIT=` (README.md, CI's firmware).
+.PHONY: ci-image
+ci-image: signing-key
+	$(if $(shell command -v $(ESPSECURE) 2>/dev/null),,$(error espsecure not found: build the firmware once, which installs it with ESP-IDF, or install esptool))
+	@mkdir -p $(OTA_DIR)
+	./ci-image.sh $(CHIP) '$(COMMIT)' $(OTA_DIR)/firmware.elf
+	espflash save-image --chip $(CHIP) $(OTA_DIR)/firmware.elf $(IMAGE).unsigned
+	$(SIGN)
 
 # Fails on an invalid configuration before anything is flashed.
 .PHONY: config-file
@@ -255,7 +275,7 @@ config: config-file ## Write only the configuration, without building the firmwa
 	espflash write-bin --non-interactive $(CONFIG_OFFSET) $(CONFIG_FILE)
 
 .PHONY: ota
-ota: image ## Build, sign and install the firmware over MQTT on BOARD
+ota: $(if $(COMMIT),ci-image,image) ## Build, sign and install the firmware over MQTT on BOARD, or CI's firmware of COMMIT
 	@# Not CONFIG_FILE, which holds what `make flash` or `make config` last wrote.
 	$(HOST_CARGO) run --quiet $(HOST_TARGET) --bin ruuvi2mqtt-config -- $(CHIP) $(OTA_DIR)/config.bin --ota $(OTA_DIR)
 	@trap 'rm -f $(OTA_DIR)/mosquitto_pub' EXIT; set -e; \
