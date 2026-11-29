@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Downloads the firmware that CI built for a commit, for `make ota COMMIT=`
+# (README.md, OTA updates).
+#
+#   ci-image.sh <chip> <commit> <file>
+#
+# <commit> is anything that GitHub resolves to a commit, such as a SHA or a
+# branch. GITHUB_REPO names the repository, by default the checkout's.
+set -euo pipefail
+
+die() {
+  echo "$*" >&2
+  exit 1
+}
+
+[[ $# -eq 3 ]] || die "Usage: ci-image.sh <chip> <commit> <file>"
+chip=$1 commit=$2 file=$3
+command -v gh >/dev/null || die "gh not found: make ota COMMIT= downloads CI's firmware with the GitHub CLI"
+repo=${GITHUB_REPO:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}
+
+sha=$(gh api "repos/$repo/commits/$commit" --jq .sha 2>/dev/null) ||
+  die "No commit $commit in $repo"
+# Only the repository's own runs: a fork's pull request runs the fork's code.
+run=$(gh api "repos/$repo/actions/workflows/ci.yml/runs?head_sha=$sha" \
+  --jq "[.workflow_runs[] | select(.head_repository.full_name == \"$repo\")]
+        | sort_by(.created_at) | last | .id // empty")
+[[ -n $run ]] ||
+  die "No CI run of $repo for $sha. CI runs on the pushes to main and on the pull requests."
+url=https://github.com/$repo/actions/runs/$run
+
+if [[ $(gh api "repos/$repo/actions/runs/$run" --jq .status) != completed ]]; then
+  echo "Waiting for CI to finish: $url"
+  gh run watch "$run" --repo "$repo" --interval 30 >/dev/null
+fi
+
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+gh run download "$run" --repo "$repo" --name "firmware-$chip" --dir "$dir" 2>/dev/null ||
+  die "No $chip firmware in $url: CI builds it for esp32c5, esp32c6 and esp32s3, and keeps it for 30 days"
+mv "$dir/ruuvi2mqtt-esp32" "$file"
+echo "CI's $chip firmware of $sha, from $url"
