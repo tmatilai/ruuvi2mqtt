@@ -38,7 +38,7 @@ serde_with = "=3.25.0"
 serde_norway = "=0.9.42"
 # Only for the hostname. The default gpu feature calls statx, which the glibc
 # in the cross images lacks.
-sysinfo = { version = "=0.40.4", default-features = false, features = ["system"] }
+sysinfo = { version = "=0.40.5", default-features = false, features = ["system"] }
 tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
