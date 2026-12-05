@@ -10,7 +10,7 @@ use crate::ruuvi::{self, BDAddr};
 #[derive(Debug, Serialize)]
 #[allow(clippy::struct_field_names)] // `device` is a key of the discovery payload
 pub struct Device<'a> {
-    name: String,
+    name: &'a str,
     unique_id: String,
     state_class: &'a str,
     state_topic: String,
@@ -149,7 +149,7 @@ impl<'a> Device<'a> {
                 let state_topic = format!("{}/{}", config.mqtt.base_topic, id);
                 let key = device_type.key;
                 devices.push(Self {
-                    name: format!("{} {}", device.name, device_type.name),
+                    name: device_type.name,
                     unique_id: format!("ruuvi_{id}_{key}"),
                     state_class: "measurement",
                     state_topic: state_topic.clone(),
@@ -565,7 +565,7 @@ mod tests {
         );
         assert_eq!(
             discovery[4].1,
-            r#"{"name":"Office Battery Low","unique_id":"ruuvi_aa12bb34cc56_battery_low","state_class":"measurement","state_topic":"ruuvi2mqtt/aa12bb34cc56","json_attributes_topic":"ruuvi2mqtt/aa12bb34cc56","value_template":"{{ value_json.battery_low }}","payload_on":true,"payload_off":false,"device_class":"battery","entity_category":"diagnostic","device":{"name":"Office","identifiers":["AA:12:BB:34:CC:56"],"manufacturer":"Ruuvi"}}"#
+            r#"{"name":"Battery Low","unique_id":"ruuvi_aa12bb34cc56_battery_low","state_class":"measurement","state_topic":"ruuvi2mqtt/aa12bb34cc56","json_attributes_topic":"ruuvi2mqtt/aa12bb34cc56","value_template":"{{ value_json.battery_low }}","payload_on":true,"payload_off":false,"device_class":"battery","entity_category":"diagnostic","device":{"name":"Office","identifiers":["AA:12:BB:34:CC:56"],"manufacturer":"Ruuvi"}}"#
         );
     }
 
@@ -660,7 +660,7 @@ mod tests {
         );
         assert_eq!(
             discovery[5].1,
-            r#"{"name":"Office PM2.5","unique_id":"ruuvi_aa12bb34cc56_pm2_5","state_class":"measurement","state_topic":"ruuvi2mqtt/aa12bb34cc56","json_attributes_topic":"ruuvi2mqtt/aa12bb34cc56","value_template":"{{ value_json.pm2_5 }}","device_class":"pm25","unit_of_measurement":"µg/m³","device":{"name":"Office","identifiers":["AA:12:BB:34:CC:56"],"manufacturer":"Ruuvi"}}"#
+            r#"{"name":"PM2.5","unique_id":"ruuvi_aa12bb34cc56_pm2_5","state_class":"measurement","state_topic":"ruuvi2mqtt/aa12bb34cc56","json_attributes_topic":"ruuvi2mqtt/aa12bb34cc56","value_template":"{{ value_json.pm2_5 }}","device_class":"pm25","unit_of_measurement":"µg/m³","device":{"name":"Office","identifiers":["AA:12:BB:34:CC:56"],"manufacturer":"Ruuvi"}}"#
         );
     }
 }
