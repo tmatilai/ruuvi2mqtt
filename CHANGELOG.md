@@ -1,5 +1,11 @@
 ## _Not released yet_
 
+### ruuvi2mqtt
+
+#### Fixes
+
+- Drop the device name from the tags' Home Assistant entity names. Since 2024.2, Home Assistant duplicates it, as in `sensor.ruuvi_outdoors_ruuvi_outdoors_temperature`.
+
 ### ruuvi2mqtt-esp32
 
 #### Breaking changes
