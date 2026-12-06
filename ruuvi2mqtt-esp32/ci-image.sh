@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Downloads the firmware that CI built for a commit, for `make ota COMMIT=`
+# Downloads the firmware that CI built for a commit, for `make ota REF=`
 # (README.md, OTA updates).
 #
-#   ci-image.sh <chip> <commit> <file>
+#   ci-image.sh <chip> <ref> <file>
 #
-# <commit> is a commit that the checkout's git knows, such as HEAD, a branch or
+# <ref> names a commit that the checkout's git knows, such as HEAD, a branch or
 # a SHA, or else one that GitHub knows. GITHUB_REPO names the repository, by
 # default the checkout's.
 set -euo pipefail
@@ -14,17 +14,18 @@ die() {
   exit 1
 }
 
-[[ $# -eq 3 ]] || die "Usage: ci-image.sh <chip> <commit> <file>"
-chip=$1 commit=$2 file=$3
-command -v gh >/dev/null || die "gh not found: make ota COMMIT= downloads CI's firmware with the GitHub CLI"
+[[ $# -eq 3 ]] || die "Usage: ci-image.sh <chip> <ref> <file>"
+chip=$1 ref=$2 file=$3
+command -v gh >/dev/null || die "gh not found: make ota REF= downloads CI's firmware with the GitHub CLI"
 repo=${GITHUB_REPO:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}
 
 # The checkout's git first, so that HEAD and a branch mean the checkout's.
-if local=$(git rev-parse --verify --quiet --end-of-options "$commit^{commit}" 2>/dev/null); then
+commit=$ref
+if local=$(git rev-parse --verify --quiet --end-of-options "$ref^{commit}" 2>/dev/null); then
   missing="Commit $local isn't in $repo: push it first"
   commit=$local
 else
-  missing="No commit $commit in the checkout or in $repo"
+  missing="No commit $ref in the checkout or in $repo"
 fi
 read -r sha subject < <(gh api "repos/$repo/commits/$commit" \
   --jq '.sha + " " + (.commit.message | split("\n")[0])' 2>/dev/null) ||
