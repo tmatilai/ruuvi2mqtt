@@ -241,12 +241,12 @@ else
 	$(SIGN)
 endif
 
-# CI's firmware of COMMIT, for `make ota COMMIT=` (README.md, CI's firmware).
+# CI's firmware of REF, for `make ota REF=` (README.md, CI's firmware).
 .PHONY: ci-image
 ci-image: signing-key
 	$(if $(shell command -v $(ESPSECURE) 2>/dev/null),,$(error espsecure not found: build the firmware once, which installs it with ESP-IDF, or install esptool))
 	@mkdir -p $(OTA_DIR)
-	./ci-image.sh $(CHIP) '$(COMMIT)' $(OTA_DIR)/firmware.elf
+	./ci-image.sh $(CHIP) '$(REF)' $(OTA_DIR)/firmware.elf
 	espflash save-image --chip $(CHIP) $(OTA_DIR)/firmware.elf $(IMAGE).unsigned
 	$(SIGN)
 
@@ -275,7 +275,7 @@ config: config-file ## Write only the configuration, without building the firmwa
 	espflash write-bin --non-interactive $(CONFIG_OFFSET) $(CONFIG_FILE)
 
 .PHONY: ota
-ota: $(if $(COMMIT),ci-image,image) ## Build, sign and install the firmware over MQTT on BOARD, or CI's firmware of COMMIT
+ota: $(if $(REF),ci-image,image) ## Build, sign and install the firmware over MQTT on BOARD, or CI's firmware of REF
 	@# Not CONFIG_FILE, which holds what `make flash` or `make config` last wrote.
 	$(HOST_CARGO) run --quiet $(HOST_TARGET) --bin ruuvi2mqtt-config -- $(CHIP) $(OTA_DIR)/config.bin --ota $(OTA_DIR)
 	@trap 'rm -f $(OTA_DIR)/mosquitto_pub' EXIT; set -e; \
