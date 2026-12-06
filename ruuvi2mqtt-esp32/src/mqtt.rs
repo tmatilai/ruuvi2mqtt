@@ -250,8 +250,14 @@ impl Mqtt {
             // restart is left.
             Event::Command(_) if matches!(self.installed, Some(Ok(()))) => {}
             Event::Command(Ok(command)) => {
+                // The broker redelivers the retained command after a
+                // reconnect, when this connection may already be subscribed
+                // to the image. Each subscribe makes the broker send the
+                // retained image again.
+                if command != self.command {
+                    self.image_subscribed = false;
+                }
                 self.command = command;
-                self.image_subscribed = false;
                 self.installed = None;
             }
             Event::Command(Err(e)) => {
