@@ -538,9 +538,9 @@ dependencies = [
 
 [[package]]
 name = "esp-idf-hal"
-version = "0.47.0"
+version = "0.48.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "52353908ed84c0290500557d7097ebf95985a6a9c98ea89cfb1ff9606ff7608f"
+checksum = "d5995e088a0fa48da266680c05cfdb2ce4893816a0cb9c8b5823fbef77f23407"
 dependencies = [
  "atomic-waker",
  "embassy-sync",
@@ -561,12 +561,14 @@ dependencies = [
 
 [[package]]
 name = "esp-idf-svc"
-version = "0.53.0"
+version = "0.54.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "80528df10e8ee316043f0a53bcbec3126a217168813afdcae11078a5f34e60c9"
+checksum = "f65a5464cf919ed71d9d399a633c7b61567621fa7cdd27dfa896f4e4cfaab5a8"
 dependencies = [
  "embassy-futures",
+ "embassy-sync",
  "embedded-hal-async",
+ "embedded-io-async",
  "embedded-svc",
  "embuild",
  "enumset",
@@ -580,9 +582,9 @@ dependencies = [
 
 [[package]]
 name = "esp-idf-sys"
-version = "0.38.1"
+version = "0.39.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "77deab475cab0b375e20c7450b0d265f928480af712214c84e848df0f57c29f4"
+checksum = "dc72d57cd60c8734ecd3096fde21c27bd18387db7918763fc8c7ef68667ecf03"
 dependencies = [
  "anyhow",
  "build-time",
@@ -602,9 +604,9 @@ dependencies = [
 
 [[package]]
 name = "esp32-nimble"
-version = "0.13.0"
+version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8fdb77e043b3098659301421acef32c63e84d2d3ea673e4ed0c75eae3394e278"
+checksum = "05aee50f2a78eb130986981594fd4388ae61089bd5f19f376dfb6c10f16e49bb"
 dependencies = [
  "anyhow",
  "bitflags 2.13.2",
