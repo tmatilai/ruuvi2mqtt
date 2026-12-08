@@ -116,6 +116,8 @@ CARGO := cargo $(TOOLCHAIN)
 HOST_CARGO := cargo +stable
 HOST_TARGET := --target host-tuple
 
+Q = $(if $(filter 1,$(V)),,@)
+
 .DEFAULT_GOAL := help
 
 .PHONY: help
@@ -131,6 +133,8 @@ help: ## Show this help
 	@echo '               or skip:     make <target> BOARD='
 	@echo 'Serial port:   found from BOARD, or set ESPFLASH_PORT=<port>'
 	@echo '               (`make boards` lists the attached boards)'
+	@echo ''
+	@echo 'Print the commands that make runs: make <target> V=1'
 
 # --- Toolchain setup -------------------------------------------------------
 # Tool versions are bumped by Renovate. Re-run `make setup` after pulling.
@@ -182,7 +186,8 @@ test: ## Run host-side unit tests (pure-Rust modules only)
 
 .PHONY: build
 build: esp-idf-sys-config ## Build the firmware (release)
-	$(CARGO) build --release --target $(TARGET) --bin ruuvi2mqtt-esp32
+	@echo 'Building the firmware for $(CHIP)...'
+	$(Q)$(CARGO) build --release --target $(TARGET) --bin ruuvi2mqtt-esp32
 
 CONFIG_FILE = $(CARGO_TARGET_DIR)/config.bin
 # $(call partition,<name>,<column>): 4 is the offset, 5 the size.
@@ -204,6 +209,8 @@ ESPSECURE = $(IDF_PYTHON)espsecure
 ESPTOOL = $(IDF_PYTHON)esptool $(if $(ESPFLASH_PORT),--port $(ESPFLASH_PORT)) $(if $(ESPFLASH_BAUD),--baud $(ESPFLASH_BAUD))
 ELF = $(CARGO_TARGET_DIR)/$(TARGET)/release/ruuvi2mqtt-esp32
 IMAGE = $(CARGO_TARGET_DIR)/firmware.bin
+# $(call sdkconfig,<name>): the value of an option in the build's sdkconfig.h.
+sdkconfig = $(or $(shell sed -n 's/^\#define $(1) //p' $(IDF_BUILD)/config/sdkconfig.h),$(error No $(1) in $(IDF_BUILD)/config/sdkconfig.h))
 PARTITION_TABLE = $(CARGO_TARGET_DIR)/partitions.bin
 OTADATA_BLANK = $(CARGO_TARGET_DIR)/otadata.bin
 OTA_DIR = $(CARGO_TARGET_DIR)/ota
@@ -234,11 +241,14 @@ endif
 image: signing-key build ## Build and sign the firmware image, with SIGNING_KEY or SIGNING_KEY_CMD
 ifeq ($(CHIP),esp32)
 	@# No signed apps on the original ESP32 (README.md, OTA updates).
-	espflash save-image --chip $(CHIP) $(ELF) $(IMAGE)
+	@echo 'Making the image...'
+	$(Q)espflash save-image --chip $(CHIP) $(ELF) $(IMAGE)
 else
 	$(IDF_PYTHON_MISSING)
-	espflash save-image --chip $(CHIP) $(ELF) $(IMAGE).unsigned
-	$(SIGN)
+	@echo 'Making the image...'
+	$(Q)espflash save-image --chip $(CHIP) $(ELF) $(IMAGE).unsigned
+	@echo 'Signing the image...'
+	$(Q)$(SIGN)
 endif
 
 # CI's firmware of REF, for `make ota REF=` (README.md, CI's firmware).
@@ -246,40 +256,43 @@ endif
 ci-image: signing-key
 	$(if $(shell command -v $(ESPSECURE) 2>/dev/null),,$(error espsecure not found: build the firmware once, which installs it with ESP-IDF, or install esptool))
 	@mkdir -p $(OTA_DIR)
-	./ci-image.sh $(CHIP) '$(REF)' $(OTA_DIR)/firmware.elf
-	espflash save-image --chip $(CHIP) $(OTA_DIR)/firmware.elf $(IMAGE).unsigned
-	$(SIGN)
+	$(Q)./ci-image.sh $(CHIP) '$(REF)' $(OTA_DIR)/firmware.elf
+	@echo 'Making the image...'
+	$(Q)espflash save-image --chip $(CHIP) $(OTA_DIR)/firmware.elf $(IMAGE).unsigned
+	@echo 'Signing the image...'
+	$(Q)$(SIGN)
 
 # Fails on an invalid configuration before anything is flashed.
 .PHONY: config-file
 config-file:
 	@mkdir -p $(CARGO_TARGET_DIR)
-	$(HOST_CARGO) run --quiet $(HOST_TARGET) --bin ruuvi2mqtt-config -- $(CHIP) $(CONFIG_FILE)
+	$(Q)$(HOST_CARGO) run --quiet $(HOST_TARGET) --bin ruuvi2mqtt-config -- $(CHIP) $(CONFIG_FILE)
 
 .PHONY: flash
 flash: image config-file ## Build, sign and flash the firmware and the configuration (`make flash monitor` to watch it)
-	espflash partition-table --to-binary -o $(PARTITION_TABLE) partitions.csv
+	$(Q)espflash partition-table --to-binary -o $(PARTITION_TABLE) partitions.csv
 	@head -c $$(($(call partition,otadata,5))) /dev/zero | LC_ALL=C tr '\0' '\377' >$(OTADATA_BLANK)
 	$(IDF_PYTHON_MISSING)
 	@# ESP-IDF's bootloader, for the rollback. A blank otadata boots ota_0.
 	@# Its header has `CONFIG_ESPTOOLPY_FLASHSIZE`, 2 MB by default, too small
 	@# for the partitions, so `--flash-size detect` writes the board's size.
-	@offset() { sed -n "s/^#define $$1 //p" $(IDF_BUILD)/config/sdkconfig.h; }; \
-	set -x; $(ESPTOOL) --chip $(CHIP) write-flash --flash-size detect \
-	  $$(offset CONFIG_BOOTLOADER_OFFSET_IN_FLASH) $(IDF_BUILD)/bootloader/bootloader.bin \
-	  $$(offset CONFIG_PARTITION_TABLE_OFFSET) $(PARTITION_TABLE) \
+	@echo 'Flashing the board...'
+	$(Q)$(ESPTOOL) --chip $(CHIP) write-flash --flash-size detect \
+	  $(call sdkconfig,CONFIG_BOOTLOADER_OFFSET_IN_FLASH) $(IDF_BUILD)/bootloader/bootloader.bin \
+	  $(call sdkconfig,CONFIG_PARTITION_TABLE_OFFSET) $(PARTITION_TABLE) \
 	  $(call partition,otadata,4) $(OTADATA_BLANK) \
 	  $(CONFIG_OFFSET) $(CONFIG_FILE) \
 	  $(call partition,ota_0,4) $(IMAGE)
 
 .PHONY: config
 config: config-file ## Write only the configuration, without building the firmware
-	espflash write-bin --non-interactive $(CONFIG_OFFSET) $(CONFIG_FILE)
+	@echo 'Writing the configuration...'
+	$(Q)espflash write-bin --non-interactive $(CONFIG_OFFSET) $(CONFIG_FILE)
 
 .PHONY: ota
 ota: $(if $(REF),ci-image,image) ## Build, sign and install the firmware over MQTT on BOARD, or CI's firmware of REF
 	@# Not CONFIG_FILE, which holds what `make flash` or `make config` last wrote.
-	$(HOST_CARGO) run --quiet $(HOST_TARGET) --bin ruuvi2mqtt-config -- $(CHIP) $(OTA_DIR)/config.bin --ota $(OTA_DIR)
+	$(Q)$(HOST_CARGO) run --quiet $(HOST_TARGET) --bin ruuvi2mqtt-config -- $(CHIP) $(OTA_DIR)/config.bin --ota $(OTA_DIR)
 	@trap 'rm -f $(OTA_DIR)/mosquitto_pub' EXIT; set -e; \
 	{ read -r image; read -r install; read -r command; } <$(OTA_DIR)/install; \
 	echo "Publishing $(IMAGE) to $$image"; \
