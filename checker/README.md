@@ -41,7 +41,8 @@ checks that:
 
 The report also counts each publisher's readings of an Air that have PM1, PM4
 and PM10, which only data format E1 sends. The count doesn't fail the check: an
-ESP32, and an instance without a Bluetooth 5 adapter, get only format 6.
+original ESP32, and an instance without a Bluetooth 5 adapter, get only
+format 6.
 
 ## ESP32 report
 

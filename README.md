@@ -72,12 +72,12 @@ An Air sends two data formats. Format 6 is a legacy advertisement with PM2.5
 only. E1 is a Bluetooth 5 extended advertisement with PM1, PM2.5, PM4 and PM10.
 The app publishes E1, and format 6 only when no E1 has arrived from the Air in
 the last minute. E1 needs a Bluetooth 5 adapter that scans for extended
-advertisements, which not all do. The ESP32 firmware receives only format 6 for
-now.
+advertisements, which not all do. The ESP32 firmware receives E1 on every chip
+but the original ESP32, which lacks Bluetooth 5.
 
-With several instances, any that receives only format 6 publishes too, an ESP32
-included, so PM1, PM4 and PM10 may come and go. Give every app instance that
-hears the Air a Bluetooth 5 adapter.
+With several instances, any that receives only format 6 publishes too, an
+original ESP32 included, so PM1, PM4 and PM10 may come and go. Give every app
+instance that hears the Air a Bluetooth 5 adapter.
 
 The Air doesn't broadcast its indoor air quality score, so the app computes
 `iaqs` from PM2.5 and CO2 with Ruuvi's formula.

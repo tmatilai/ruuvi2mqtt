@@ -4,6 +4,9 @@ CONFIG_BT_ENABLED=y
 # other chips ignore it.
 CONFIG_BTDM_CTRL_MODE_BLE_ONLY=y
 CONFIG_BT_NIMBLE_ENABLED=y
+# Bluetooth 5 extended scanning, for the Ruuvi Air's data format E1. The
+# original ESP32 lacks Bluetooth 5 and ignores it.
+CONFIG_BT_NIMBLE_EXT_ADV=y
 
 # Wi-Fi
 CONFIG_ESP_WIFI_ENABLED=y
