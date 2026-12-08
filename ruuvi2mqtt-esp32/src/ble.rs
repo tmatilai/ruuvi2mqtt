@@ -67,6 +67,10 @@ pub fn scan(start: Instant) -> anyhow::Result<Scan> {
         .filter_duplicates(false)
         .interval(100)
         .window(100);
+    // Tags advertise on the 1M PHY. The Coded PHY would take half the scan
+    // time.
+    #[cfg(esp_idf_bt_nimble_ext_adv)]
+    ble_scan.phy(esp32_nimble::enums::ScanPhy::Phy1M);
 
     let state = Mutex::new(State::default());
 

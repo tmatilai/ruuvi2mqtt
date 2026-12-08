@@ -379,7 +379,7 @@ impl Watch {
             self.check_timing(r, id, &label, end);
             let model = c.model(id);
             if let Some(tag) = tag.filter(|t| !t.publishers.is_empty()) {
-                // Only reported: an ESP32, and an instance without a
+                // Only reported: an original ESP32, and an instance without a
                 // Bluetooth 5 adapter, get only an Air's format 6.
                 let publishers: Vec<String> = tag
                     .publishers

@@ -22,6 +22,7 @@
 - Add `LED_POWER_GPIO` for boards that switch the LED's power.
 - Keep the configuration in a flash partition of its own instead of the firmware image, and add `make config` to change it without rebuilding the firmware.
 - Add OTA updates over MQTT with `make ota`: the board installs only images signed with the key that signed its firmware, and rolls back a new image that fails its first cycle. Not on the original ESP32.
+- Publish the Ruuvi Air's PM1, PM4 and PM10, from data format E1, on every chip but the original ESP32.
 
 #### Fixes
 
