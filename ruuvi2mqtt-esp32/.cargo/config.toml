@@ -5,25 +5,25 @@ target = "riscv32imac-esp-espidf"
 [target.riscv32imac-esp-espidf]
 linker = "ldproxy"
 runner = "espflash flash --monitor"
-rustflags = ["--cfg", "espidf_time64"]
+rustflags = ["--cfg", "espidf_time64", "--cfg", "espidf_picolibc"]
 
 # ESP32-C3 (RISC-V)
 [target.riscv32imc-esp-espidf]
 linker = "ldproxy"
 runner = "espflash flash --monitor"
-rustflags = ["--cfg", "espidf_time64"]
+rustflags = ["--cfg", "espidf_time64", "--cfg", "espidf_picolibc"]
 
 # ESP32 (Xtensa: requires `cargo +esp`, see the Makefile)
 [target.xtensa-esp32-espidf]
 linker = "ldproxy"
 runner = "espflash flash --monitor"
-rustflags = ["--cfg", "espidf_time64"]
+rustflags = ["--cfg", "espidf_time64", "--cfg", "espidf_picolibc"]
 
 # ESP32-S3 (Xtensa: requires `cargo +esp`, see the Makefile)
 [target.xtensa-esp32s3-espidf]
 linker = "ldproxy"
 runner = "espflash flash --monitor"
-rustflags = ["--cfg", "espidf_time64"]
+rustflags = ["--cfg", "espidf_time64", "--cfg", "espidf_picolibc"]
 
 [unstable]
 build-std = ["std", "panic_abort"]
