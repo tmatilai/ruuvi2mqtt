@@ -7,6 +7,7 @@
 - Drop the device name from the tags' Home Assistant entity names. Since 2024.2, Home Assistant duplicates it, as in `sensor.ruuvi_outdoors_ruuvi_outdoors_temperature`.
 - Remove the Ruuvi Air's non-existing Illuminance sensor, which was always unknown.
 - Make the instance's Home Assistant entities diagnostic, disable Readings published by default, and remove Readings throttled.
+- Decode the Ruuvi Air's VOC and NOx indexes correctly.
 
 ### ruuvi2mqtt-esp32
 
@@ -33,6 +34,7 @@
 - Rebuild ESP-IDF after a new `ESP_IDF_VERSION` or `sdkconfig.defaults*` file, instead of failing the next `make build` or leaving out the new settings.
 - Fix the ESP32-C5 running out of heap and restarting in the continuous mode.
 - Make the board's Home Assistant entities diagnostic, disable Access point and Free heap by default, and remove Cycle.
+- Decode the Ruuvi Air's VOC and NOx indexes correctly.
 
 ## 1.8.0 / 2026-11-07
 
