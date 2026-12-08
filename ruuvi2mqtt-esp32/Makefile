@@ -262,6 +262,8 @@ flash: image config-file ## Build, sign and flash the firmware and the configura
 	@head -c $$(($(call partition,otadata,5))) /dev/zero | LC_ALL=C tr '\0' '\377' >$(OTADATA_BLANK)
 	$(IDF_PYTHON_MISSING)
 	@# ESP-IDF's bootloader, for the rollback. A blank otadata boots ota_0.
+	@# Its header has `CONFIG_ESPTOOLPY_FLASHSIZE`, 2 MB by default, too small
+	@# for the partitions, so `--flash-size detect` writes the board's size.
 	@offset() { sed -n "s/^#define $$1 //p" $(IDF_BUILD)/config/sdkconfig.h; }; \
 	set -x; $(ESPTOOL) --chip $(CHIP) write-flash --flash-size detect \
 	  $$(offset CONFIG_BOOTLOADER_OFFSET_IN_FLASH) $(IDF_BUILD)/bootloader/bootloader.bin \
