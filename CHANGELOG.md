@@ -5,6 +5,7 @@
 #### Fixes
 
 - Drop the device name from the tags' Home Assistant entity names. Since 2024.2, Home Assistant duplicates it, as in `sensor.ruuvi_outdoors_ruuvi_outdoors_temperature`.
+- Remove the Ruuvi Air's non-existing Illuminance sensor, which was always unknown.
 
 ### ruuvi2mqtt-esp32
 
