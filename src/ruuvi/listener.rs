@@ -152,11 +152,8 @@ fn adapter_description(info: String) -> String {
     let device = Path::new("/sys/class/bluetooth")
         .join(hci)
         .join("device/..");
-    let read = |file| {
-        fs::read_to_string(device.join(file))
-            .map(|s| s.trim().to_string())
-            .unwrap_or_default()
-    };
+    let read =
+        |file| fs::read_to_string(device.join(file)).map_or_default(|s| s.trim().to_string());
     usb_description(
         hci,
         [&read("idVendor"), &read("idProduct")],

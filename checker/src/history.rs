@@ -132,7 +132,7 @@ impl History {
             .flatten()
             .map(|(name, e)| {
                 let entry = Entry {
-                    client_id: e["client_id"].as_str().map(printable).unwrap_or_default(),
+                    client_id: e["client_id"].as_str().map_or_default(printable),
                     adapter: e["adapter"].as_str().map(printable),
                     battery: parse_battery(e).ok().flatten().flatten(),
                     last: e["last"].as_u64().unwrap_or(0),
