@@ -23,7 +23,7 @@ pub const TAG_ENTITIES: [(&str, &str); 6] = [
 ];
 
 /// A Ruuvi Air's entities, the same way.
-pub const AIR_ENTITIES: [(&str, &str); 13] = [
+pub const AIR_ENTITIES: [(&str, &str); 12] = [
     ("sensor", "temperature"),
     ("sensor", "humidity"),
     ("sensor", "pressure"),
@@ -34,7 +34,6 @@ pub const AIR_ENTITIES: [(&str, &str); 13] = [
     ("sensor", "pm10"),
     ("sensor", "voc"),
     ("sensor", "nox"),
-    ("sensor", "luminosity"),
     ("sensor", "iaqs"),
     ("binary_sensor", "calibrating"),
 ];

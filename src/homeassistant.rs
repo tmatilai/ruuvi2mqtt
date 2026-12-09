@@ -243,13 +243,18 @@ fn topic_id(s: &str) -> String {
         .collect()
 }
 
-/// The discovery topics of the entities that only the other models have.
-/// A device whose model changed keeps those configs retained on the broker,
-/// and in Home Assistant, until they are cleared.
+// The Air has no light sensor.
+static RETIRED_TYPES: [DeviceType; 1] = [DeviceType::sensor("Illuminance", "luminosity")];
+
+/// The discovery topics of retired entities and of entities only the other
+/// models have. Their retained configs stay in Home Assistant until cleared.
 pub fn stale_topics(config: &config::Config) -> Vec<String> {
     let mut topics = Vec::new();
     for (bdaddr, device) in &config.devices {
         let id = bdaddr.to_string_no_delim();
+        for device_type in &RETIRED_TYPES {
+            topics.push(discovery_topic(device_type, &id));
+        }
         let current = DeviceType::for_model(device.model);
         for model in config::Model::ALL
             .into_iter()
@@ -420,7 +425,7 @@ static TAG_TYPES: [DeviceType; 6] = [
 ];
 
 // An Air has no battery and no TX power.
-static AIR_TYPES: [DeviceType; 13] = [
+static AIR_TYPES: [DeviceType; 12] = [
     TEMPERATURE,
     HUMIDITY,
     PRESSURE,
@@ -438,9 +443,6 @@ static AIR_TYPES: [DeviceType; 13] = [
     // Sensirion's VOC and NOx indexes have no unit, so no device class fits.
     DeviceType::sensor("VOC", "voc").icon("mdi:air-filter"),
     DeviceType::sensor("NOx", "nox").icon("mdi:molecule"),
-    DeviceType::sensor("Illuminance", "luminosity")
-        .class("illuminance")
-        .unit("lx"),
     // Not the aqi device class: a higher AQI is worse, a higher score better.
     DeviceType::sensor("Indoor Air Quality Score", "iaqs").icon("mdi:gauge"),
     // The air quality values may be off while the sensors calibrate.
@@ -620,10 +622,11 @@ mod tests {
     }
 
     #[test]
-    fn stale_topics_are_the_other_models() {
+    fn stale_topics_are_the_retired_and_other_models() {
         assert_eq!(
             stale_topics(&config(config::Model::Air)),
             [
+                "homeassistant/sensor/ruuvi_aa12bb34cc56/luminosity/config",
                 "homeassistant/sensor/ruuvi_aa12bb34cc56/battery/config",
                 "homeassistant/binary_sensor/ruuvi_aa12bb34cc56/battery_low/config",
                 "homeassistant/sensor/ruuvi_aa12bb34cc56/tx_power/config",
@@ -653,7 +656,6 @@ mod tests {
                 "sensor/ruuvi_aa12bb34cc56/pm10",
                 "sensor/ruuvi_aa12bb34cc56/voc",
                 "sensor/ruuvi_aa12bb34cc56/nox",
-                "sensor/ruuvi_aa12bb34cc56/luminosity",
                 "sensor/ruuvi_aa12bb34cc56/iaqs",
                 "binary_sensor/ruuvi_aa12bb34cc56/calibrating",
             ]

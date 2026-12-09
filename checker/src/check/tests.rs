@@ -381,7 +381,7 @@ fn healthy_air_passes() {
             .contains("Living room (c4d2a1b3e5f6): 15 readings")
     );
     assert!(report.text.contains(
-        ", from ruuvi2mqtt_host1 5 (0 E1), ruuvi2mqtt_host2 10 (10 E1), discovery 13/13\n"
+        ", from ruuvi2mqtt_host1 5 (0 E1), ruuvi2mqtt_host2 10 (10 E1), discovery 12/12\n"
     ));
     assert!(
         report
