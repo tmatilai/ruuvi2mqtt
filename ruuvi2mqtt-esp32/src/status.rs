@@ -16,9 +16,6 @@ pub const WINDOW_MS: u64 = 60_000;
 /// tag may not have been heard yet.
 const MEASURING_MS: u64 = 20_000;
 
-/// An Air sends a few reports a second, one per advertising set.
-const MAX_REPORTS: usize = 600;
-
 /// How often [`Live::record`] drops the old reports.
 const PRUNE_MS: u64 = 10_000;
 
@@ -110,11 +107,43 @@ pub fn link_grade(
 /// The reports of the last minute, and the tags' names.
 #[derive(Debug, Default)]
 pub struct Live {
-    /// Each report's time, in ms since boot, and RSSI.
-    heard: BTreeMap<Mac, VecDeque<(u64, i8)>>,
+    /// Per tag, its reports of each second.
+    heard: BTreeMap<Mac, VecDeque<Second>>,
     names: BTreeMap<Mac, String>,
     /// When [`Live::prune`] last ran.
     pruned_ms: u64,
+}
+
+/// A tag's reports in one second of uptime. An Air sends a few reports a
+/// second, one per advertising set, and they all go in one entry.
+#[derive(Debug, Clone, Copy)]
+struct Second {
+    /// The last report's time, in ms since boot.
+    last_ms: u64,
+    count: u16,
+    rssi_sum: i32,
+    rssi_min: i8,
+    rssi_max: i8,
+}
+
+impl Second {
+    fn new(now_ms: u64, rssi: i8) -> Self {
+        Self {
+            last_ms: now_ms,
+            count: 1,
+            rssi_sum: rssi.into(),
+            rssi_min: rssi,
+            rssi_max: rssi,
+        }
+    }
+
+    fn add(&mut self, now_ms: u64, rssi: i8) {
+        self.last_ms = now_ms;
+        self.count = self.count.saturating_add(1);
+        self.rssi_sum += i32::from(rssi);
+        self.rssi_min = self.rssi_min.min(rssi);
+        self.rssi_max = self.rssi_max.max(rssi);
+    }
 }
 
 /// The board's own values for [`Live::report`].
@@ -247,11 +276,11 @@ impl Live {
     }
 
     pub fn record(&mut self, mac: Mac, rssi: i8, now_ms: u64) {
-        let reports = self.heard.entry(mac).or_default();
-        if reports.len() == MAX_REPORTS {
-            reports.pop_front();
+        let seconds = self.heard.entry(mac).or_default();
+        match seconds.back_mut() {
+            Some(second) if second.last_ms / 1000 == now_ms / 1000 => second.add(now_ms, rssi),
+            _ => seconds.push_back(Second::new(now_ms, rssi)),
         }
-        reports.push_back((now_ms, rssi));
         // Without the page open, nothing else drops them.
         if now_ms.saturating_sub(self.pruned_ms) > PRUNE_MS {
             self.prune(now_ms);
@@ -260,15 +289,15 @@ impl Live {
 
     /// Drops the reports older than the window, and the tags left without.
     fn prune(&mut self, now: u64) {
-        for reports in self.heard.values_mut() {
-            while reports
+        for seconds in self.heard.values_mut() {
+            while seconds
                 .front()
-                .is_some_and(|&(at, _)| now.saturating_sub(at) > WINDOW_MS)
+                .is_some_and(|second| now.saturating_sub(second.last_ms) > WINDOW_MS)
             {
-                reports.pop_front();
+                seconds.pop_front();
             }
         }
-        self.heard.retain(|_, reports| !reports.is_empty());
+        self.heard.retain(|_, seconds| !seconds.is_empty());
         self.pruned_ms = now;
     }
 
@@ -381,7 +410,7 @@ impl Live {
 
     fn tag(&self, mac: Mac, target: bool, now: u64, window_ms: u64, measuring: bool) -> Tag {
         let name = self.names.get(&mac).cloned();
-        let Some(reports) = self.heard.get(&mac) else {
+        let Some(seconds) = self.heard.get(&mac) else {
             return Tag {
                 mac,
                 name,
@@ -395,8 +424,11 @@ impl Live {
                 grade: if measuring { Grade::Fair } else { Grade::Poor },
             };
         };
-        let count = reports.len() as u64;
-        let sum: i64 = reports.iter().map(|&(_, rssi)| i64::from(rssi)).sum();
+        let count: u64 = seconds.iter().map(|second| u64::from(second.count)).sum();
+        let sum: i64 = seconds
+            .iter()
+            .map(|second| i64::from(second.rssi_sum))
+            .sum();
         #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
         // A mean of i8 values.
         let mean = (sum as f64 / count as f64).round() as i8;
@@ -411,9 +443,11 @@ impl Live {
             target,
             reports_per_min: per_min,
             rssi: Some(mean),
-            rssi_min: reports.iter().map(|&(_, rssi)| rssi).min(),
-            rssi_max: reports.iter().map(|&(_, rssi)| rssi).max(),
-            last_heard_s: reports.back().map(|&(at, _)| now.saturating_sub(at) / 1000),
+            rssi_min: seconds.iter().map(|second| second.rssi_min).min(),
+            rssi_max: seconds.iter().map(|second| second.rssi_max).max(),
+            last_heard_s: seconds
+                .back()
+                .map(|second| now.saturating_sub(second.last_ms) / 1000),
             grade,
         }
     }
@@ -629,6 +663,22 @@ mod tests {
         live.record(BEDROOM, -70, 70_000);
         assert_eq!(live.heard.len(), 1);
         assert_eq!(live.heard[&BEDROOM].len(), 1);
+    }
+
+    #[test]
+    fn keeps_a_second_per_entry() {
+        let mut live = Live::default();
+        for i in 0..600 {
+            let rssi = if i % 2 == 0 { -60 } else { -80 };
+            live.record(BEDROOM, rssi, 1_000 + i * 100);
+        }
+        assert_eq!(live.heard[&BEDROOM].len(), 60);
+        let report = live.report(&board(61_000), &[]);
+        let tag = &report.tags[0];
+        assert_eq!(
+            (tag.reports_per_min, tag.rssi, tag.rssi_min, tag.rssi_max),
+            (600, Some(-70), Some(-80), Some(-60))
+        );
     }
 
     #[test]
