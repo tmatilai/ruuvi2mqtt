@@ -519,6 +519,8 @@ fn publish(
         wifi_bssid: ap.map(|ap| Mac::from(ap.bssid)),
         wifi_cache: cycle.wifi_cache,
         free_heap: system::free_heap(),
+        min_free_heap: system::min_free_heap(),
+        largest_free_block: system::largest_free_block(),
         battery,
         scan_start_ms: scan.started_ms,
         scan_end_ms: scan.finished_ms,

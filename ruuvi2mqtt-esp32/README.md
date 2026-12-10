@@ -463,6 +463,8 @@ missed tag can be traced to range or to the radio.
   "wifi_bssid": "021122334455",
   "wifi_cache": "hit",
   "free_heap": 151000,
+  "min_free_heap": 98000,
+  "largest_free_block": 72000,
   "battery": { "mv": 3900, "level": 81.5, "rate": -1.0 },
   "scan_start_ms": 180,
   "scan_end_ms": 5190,
@@ -490,7 +492,7 @@ missed tag can be traced to range or to the radio.
 | `settings`                                              | The build-time settings that A/B tests compare: `BLE_SCAN_MODE`, `BLE_SCAN_DURATION` and `ANTENNA` (left out when unset)                                                                          |
 | `wifi_rssi`, `wifi_channel`, `wifi_bssid`               | The access point's signal (dBm), channel and BSSID, which roaming changes                                                                                                                         |
 | `wifi_cache`                                            | `hit`: connected with the cached channel and BSSID. `miss`: nothing cached. `stale`: the cached values failed, so the board scanned. In the continuous mode, from the first connection after boot |
-| `free_heap`                                             | Free heap in bytes                                                                                                                                                                                |
+| `free_heap`, `min_free_heap`, `largest_free_block`      | Free heap now, its lowest since boot, and its largest free block, in bytes                                                                                                                        |
 | `battery`                                               | With `BATTERY`: `mv`, and `level` (%), `rate` (%/h, positive while charging) and `usb` if the gauge has them. `null` when the read failed                                                         |
 | `scan_start_ms`, `scan_end_ms`                          | When the BLE scan started and finished                                                                                                                                                            |
 | `wifi_ms`, `mqtt_ms`                                    | When Wi-Fi and the broker connection were up. In the continuous mode, `0` if they were up all along                                                                                               |

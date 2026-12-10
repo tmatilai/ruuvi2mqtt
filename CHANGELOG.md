@@ -29,7 +29,8 @@
 
 - Use both bands when `WIFI_BAND` is unset, instead of the band that the previous firmware set.
 - Fall back to a full Wi-Fi scan when the cached access point is silent, and give the scan 40 s on 5 GHz.
-- Rebuild ESP-IDF after a new `ESP_IDF_VERSION`, instead of failing the next `make build` in an existing target directory.
+- Rebuild ESP-IDF after a new `ESP_IDF_VERSION` or `sdkconfig.defaults*` file, instead of failing the next `make build` or leaving out the new settings.
+- Fix the ESP32-C5 running out of heap and restarting in the continuous mode.
 
 ## 1.8.0 / 2026-11-07
 

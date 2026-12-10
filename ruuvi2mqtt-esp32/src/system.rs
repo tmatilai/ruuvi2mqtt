@@ -23,6 +23,17 @@ pub fn free_heap() -> u32 {
     unsafe { sys::esp_get_free_heap_size() }
 }
 
+/// Returns the lowest free heap since boot, in bytes.
+pub fn min_free_heap() -> u32 {
+    unsafe { sys::esp_get_minimum_free_heap_size() }
+}
+
+/// Returns the largest free heap block, in bytes.
+pub fn largest_free_block() -> u32 {
+    let bytes = unsafe { sys::heap_caps_get_largest_free_block(sys::MALLOC_CAP_DEFAULT) };
+    u32::try_from(bytes).unwrap_or(u32::MAX)
+}
+
 /// The ESP-IDF target, such as `esp32c6`.
 pub fn chip() -> &'static str {
     CStr::from_bytes_with_nul(sys::CONFIG_IDF_TARGET)

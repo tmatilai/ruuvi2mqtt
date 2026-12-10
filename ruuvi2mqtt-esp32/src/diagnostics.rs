@@ -32,6 +32,8 @@ pub struct Diagnostics<'a> {
     pub wifi_bssid: Option<Mac>,
     pub wifi_cache: CacheUse,
     pub free_heap: u32,
+    pub min_free_heap: u32,
+    pub largest_free_block: u32,
     /// The reading, null when it failed. Left out without `BATTERY`.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[allow(clippy::option_option)]
@@ -108,6 +110,8 @@ mod tests {
             wifi_bssid: Some(Mac([0x02, 0x11, 0x22, 0x33, 0x44, 0x55])),
             wifi_cache: CacheUse::Hit,
             free_heap: 151_000,
+            min_free_heap: 98_000,
+            largest_free_block: 72_000,
             battery: None,
             scan_start_ms: 180,
             scan_end_ms: 5190,
@@ -132,7 +136,8 @@ mod tests {
                 r#""chip":"esp32c6","cycle":42,"cycles_failed":3,"uptime_s":5,"#,
                 r#""settings":{"scan_mode":"deep-sleep","scan_duration":5},"#,
                 r#""wifi_rssi":-61,"wifi_channel":6,"wifi_bssid":"021122334455","#,
-                r#""wifi_cache":"hit","free_heap":151000,"scan_start_ms":180,"scan_end_ms":5190,"#,
+                r#""wifi_cache":"hit","free_heap":151000,"min_free_heap":98000,"largest_free_block":72000,"#,
+                r#""scan_start_ms":180,"scan_end_ms":5190,"#,
                 r#""wifi_ms":1450,"mqtt_ms":2210,"cycle_ms":5230,"#,
                 r#""tags":{"aabbccddee01":{"rssi":-74,"adverts":2,"first_ms":1210}},"#,
                 r#""adverts_before_wifi":1,"adverts_after_wifi":1,"#,
@@ -148,7 +153,7 @@ mod tests {
             ..diagnostics(ScanStats::default())
         };
         assert!(diagnostics.to_json().contains(
-            r#""free_heap":151000,"battery":{"mv":4012,"usb":false},"scan_start_ms":180,"#
+            r#""largest_free_block":72000,"battery":{"mv":4012,"usb":false},"scan_start_ms":180,"#
         ));
     }
 
@@ -175,7 +180,7 @@ mod tests {
         assert!(json.contains(
             r#""wifi_rssi":null,"wifi_channel":null,"wifi_bssid":null,"wifi_cache":"stale","#
         ));
-        assert!(json.contains(r#""free_heap":151000,"battery":null,"#));
+        assert!(json.contains(r#""largest_free_block":72000,"battery":null,"#));
         assert!(json.contains(r#""tags":{},"#));
         assert!(json.ends_with(r#","error":"BLE scan thread panicked"}"#));
     }
