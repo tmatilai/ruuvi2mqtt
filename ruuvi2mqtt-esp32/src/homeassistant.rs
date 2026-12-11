@@ -50,7 +50,6 @@ pub fn configs(board: &Board) -> Vec<(String, String)> {
         "scan_mode",
         json!({
             "name": "Scan mode",
-            "entity_category": "diagnostic",
             "value_template": "{{ value_json.settings.scan_mode }}",
         }),
     ));
@@ -96,10 +95,11 @@ pub fn configs(board: &Board) -> Vec<(String, String)> {
     }
 
     let topic = |component, key| format!("homeassistant/{component}/{id}/{key}/config");
-    let mut unused: Vec<(&str, &str)> = match board.mode {
-        Mode::Continuous => vec![("sensor", "cycle")],
-        Mode::DeepSleep { .. } => vec![("sensor", "uptime_s"), ("binary_sensor", "status")],
-    };
+    // TODO(2.0): Remove the retired Cycle.
+    let mut unused = vec![("sensor", "cycle")];
+    if let Mode::DeepSleep { .. } = board.mode {
+        unused.extend([("sensor", "uptime_s"), ("binary_sensor", "status")]);
+    }
     if board.battery.is_none() {
         unused.push(("sensor", "battery_voltage"));
     }
@@ -112,6 +112,8 @@ pub fn configs(board: &Board) -> Vec<(String, String)> {
     configs
         .into_iter()
         .map(|(component, key, mut config)| {
+            // The board is a bridge, so its entities are diagnostic.
+            config["entity_category"] = "diagnostic".into();
             config["unique_id"] = format!("{id}_{key}").into();
             config["device"] = device.clone();
             (topic(component, key), config.to_string())
@@ -136,7 +138,10 @@ fn sensors(mode: Mode) -> Vec<(&'static str, Value)> {
                 "state_class": "measurement",
             }),
         ),
-        ("wifi_bssid", json!({ "name": "Access point" })),
+        (
+            "wifi_bssid",
+            json!({ "name": "Access point", "enabled_by_default": false }),
+        ),
         (
             "free_heap",
             json!({
@@ -144,6 +149,7 @@ fn sensors(mode: Mode) -> Vec<(&'static str, Value)> {
                 "device_class": "data_size",
                 "unit_of_measurement": "B",
                 "state_class": "measurement",
+                "enabled_by_default": false,
             }),
         ),
         (
@@ -151,17 +157,16 @@ fn sensors(mode: Mode) -> Vec<(&'static str, Value)> {
             json!({ "name": "Failed cycles", "state_class": "total_increasing" }),
         ),
     ];
-    match mode {
-        Mode::Continuous => sensors.push((
+    // Deep sleep restarts the uptime every cycle.
+    if let Mode::Continuous = mode {
+        sensors.push((
             "uptime_s",
             json!({
                 "name": "Uptime",
                 "device_class": "duration",
                 "unit_of_measurement": "s",
             }),
-        )),
-        // Deep sleep restarts the uptime every cycle.
-        Mode::DeepSleep { .. } => sensors.push(("cycle", json!({ "name": "Cycle" }))),
+        ));
     }
     sensors
 }
@@ -181,6 +186,8 @@ fn battery_sensors(gauge: Gauge) -> Vec<(&'static str, &'static str, Value)> {
         }),
     )];
     if gauge.has_level() {
+        // With a level, the voltage is only for debugging.
+        sensors[0].2["enabled_by_default"] = false.into();
         sensors.push((
             "sensor",
             "battery",
@@ -264,6 +271,7 @@ mod tests {
             ]
         );
         assert_eq!(config(&configs, topics[8]), "");
+        assert!(config(&configs, topics[1]).contains(r#""enabled_by_default":false,"#));
         assert_eq!(
             config(&configs, topics[0]),
             [
@@ -272,7 +280,8 @@ mod tests {
                 r#""device":{"configuration_url":"http://ruuvi2mqtt-kitchen.local/","#,
                 DEVICE,
                 ",",
-                r#""device_class":"signal_strength","name":"Wi-Fi signal","#,
+                r#""device_class":"signal_strength","entity_category":"diagnostic","#,
+                r#""name":"Wi-Fi signal","#,
                 r#""state_class":"measurement","#,
                 r#""state_topic":"ruuvi2mqtt/diagnostics/ruuvi2mqtt-kitchen","#,
                 r#""unique_id":"kitchen_esp32_wifi_rssi","#,
@@ -287,7 +296,7 @@ mod tests {
                 r#""availability_topic":"ruuvi2mqtt/status/kitchen.esp32","#,
                 r#""device":{"configuration_url":"http://ruuvi2mqtt-kitchen.local/","#,
                 DEVICE,
-                r#","icon":"mdi:bluetooth","#,
+                r#","entity_category":"diagnostic","icon":"mdi:bluetooth","#,
                 r#""json_attributes_template":"{{ value_json.tags | tojson }}","#,
                 r#""json_attributes_topic":"ruuvi2mqtt/diagnostics/ruuvi2mqtt-kitchen","#,
                 r#""name":"Tags heard","state_class":"measurement","#,
@@ -303,7 +312,8 @@ mod tests {
                 r#"{"device":{"configuration_url":"http://ruuvi2mqtt-kitchen.local/","#,
                 DEVICE,
                 ",",
-                r#""device_class":"connectivity","name":"Status","#,
+                r#""device_class":"connectivity","entity_category":"diagnostic","#,
+                r#""name":"Status","#,
                 r#""payload_off":"offline","payload_on":"online","#,
                 r#""state_topic":"ruuvi2mqtt/status/kitchen.esp32","#,
                 r#""unique_id":"kitchen_esp32_status","value_template":"{{ value_json.state }}"}"#,
@@ -323,9 +333,9 @@ mod tests {
                 "homeassistant/sensor/kitchen_esp32/wifi_bssid/config",
                 "homeassistant/sensor/kitchen_esp32/free_heap/config",
                 "homeassistant/sensor/kitchen_esp32/cycles_failed/config",
-                "homeassistant/sensor/kitchen_esp32/cycle/config",
                 "homeassistant/sensor/kitchen_esp32/scan_mode/config",
                 "homeassistant/sensor/kitchen_esp32/tags/config",
+                "homeassistant/sensor/kitchen_esp32/cycle/config",
                 "homeassistant/sensor/kitchen_esp32/uptime_s/config",
                 "homeassistant/binary_sensor/kitchen_esp32/status/config",
                 "homeassistant/sensor/kitchen_esp32/battery_voltage/config",
@@ -333,14 +343,16 @@ mod tests {
                 "homeassistant/binary_sensor/kitchen_esp32/usb/config",
             ]
         );
-        assert_eq!(config(&configs, topics[7]), "");
-        assert_eq!(config(&configs, topics[8]), "");
+        for topic in &topics[6..9] {
+            assert_eq!(config(&configs, topic), "");
+        }
         assert_eq!(
-            config(&configs, topics[6]),
+            config(&configs, topics[5]),
             [
                 r#"{"device":{"#,
                 DEVICE,
-                r#","expire_after":195,"icon":"mdi:bluetooth","#,
+                r#","entity_category":"diagnostic","expire_after":195,"#,
+                r#""icon":"mdi:bluetooth","#,
                 r#""json_attributes_template":"{{ value_json.tags | tojson }}","#,
                 r#""json_attributes_topic":"ruuvi2mqtt/diagnostics/ruuvi2mqtt-kitchen","#,
                 r#""name":"Tags heard","state_class":"measurement","#,
@@ -351,7 +363,7 @@ mod tests {
             .concat()
         );
         assert_eq!(
-            config(&configs, topics[5]),
+            config(&configs, topics[4]),
             [
                 r#"{"device":{"#,
                 DEVICE,
@@ -374,7 +386,9 @@ mod tests {
             &feather,
             "homeassistant/sensor/kitchen_esp32/battery/config",
         );
-        assert!(level.contains(r#""device_class":"battery","expire_after":195,"#));
+        assert!(level.contains(
+            r#""device_class":"battery","entity_category":"diagnostic","expire_after":195,"#
+        ));
         assert!(level.contains(
             r#""value_template":"{{ value_json.battery.level if value_json.battery else none }}"}"#
         ));
@@ -383,6 +397,7 @@ mod tests {
             "homeassistant/sensor/kitchen_esp32/battery_voltage/config",
         );
         assert!(voltage.contains(r#""unit_of_measurement":"mV","#));
+        assert!(voltage.contains(r#""enabled_by_default":false,"#));
 
         assert_eq!(
             config(
@@ -405,7 +420,7 @@ mod tests {
             &stick,
             "homeassistant/sensor/kitchen_esp32/battery_voltage/config"
         )
-        .contains(r#""device_class":"voltage","#));
+        .contains(r#""device_class":"voltage","entity_category":"diagnostic","name""#));
         assert!(
             config(&stick, "homeassistant/binary_sensor/kitchen_esp32/usb/config").contains(
                 r#""value_template":"{{ ('ON' if value_json.battery.usb else 'OFF') if value_json.battery else none }}"}"#

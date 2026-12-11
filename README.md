@@ -114,8 +114,9 @@ The counts are for the last minute. `mqtt_reconnects` counts from the start.
 passes on an advertisement only when its payload changed, so a tag can have
 fewer readings than an ESP32 counts advertisements. BlueZ after 5.86 reports the
 RSSI only when it changes by 8 dB or more. The instance's Home Assistant device
-has sensors for the adapter, the uptime, the MQTT reconnects and the readings.
-Its Tags heard sensor counts the tags, with `tags` as its attributes.
+has diagnostic sensors for the adapter, the uptime, the MQTT reconnects and the
+readings published. Readings published is disabled by default. Its Tags heard
+sensor counts the tags, with `tags` as its attributes.
 
 ### Multiple instances
 

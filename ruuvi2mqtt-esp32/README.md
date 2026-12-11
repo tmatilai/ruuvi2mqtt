@@ -437,7 +437,8 @@ The board is a device in Home Assistant, with sensors from its
 connectivity sensor, and the device links to the status page. In the deep-sleep
 mode, the sensors expire after three cycles without diagnostics. The Tags heard
 sensor counts the cycle's tags, with `tags` as its attributes. With `BATTERY`,
-the battery has sensors too.
+the battery has sensors too. All the entities are diagnostic. Access point, Free
+heap and, with a battery level, Battery voltage are disabled by default.
 
 ## Diagnostics
 

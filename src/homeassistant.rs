@@ -42,6 +42,7 @@ pub struct Instance<'a> {
     value_template: &'a str,
     payload_on: &'a str,
     payload_off: &'a str,
+    entity_category: &'a str,
     device: InstanceInfo<'a>,
     #[serde(skip)]
     pub topic: String,
@@ -94,6 +95,8 @@ pub struct DeviceType<'a> {
     pub entity_category: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enabled_by_default: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -177,6 +180,7 @@ impl<'a> Instance<'a> {
             value_template: "{{ value_json.state }}",
             payload_on: Status::ONLINE.state,
             payload_off: Status::OFFLINE.state,
+            entity_category: "diagnostic",
             device: InstanceInfo::new(config),
             topic: format!("homeassistant/binary_sensor/{id}/status/config"),
         }
@@ -243,13 +247,22 @@ fn topic_id(s: &str) -> String {
         .collect()
 }
 
+// TODO(2.0): Remove the retired entities and their part of `stale_topics`.
+
 // The Air has no light sensor.
 static RETIRED_TYPES: [DeviceType; 1] = [DeviceType::sensor("Illuminance", "luminosity")];
+
+/// The instance's retired sensors.
+const RETIRED_INSTANCE_SENSORS: [&str; 1] = ["readings_throttled"];
 
 /// The discovery topics of retired entities and of entities only the other
 /// models have. Their retained configs stay in Home Assistant until cleared.
 pub fn stale_topics(config: &config::Config) -> Vec<String> {
-    let mut topics = Vec::new();
+    let instance = topic_id(&config.mqtt.client_id);
+    let mut topics: Vec<String> = RETIRED_INSTANCE_SENSORS
+        .iter()
+        .map(|key| format!("homeassistant/sensor/{instance}/{key}/config"))
+        .collect();
     for (bdaddr, device) in &config.devices {
         let id = bdaddr.to_string_no_delim();
         for device_type in &RETIRED_TYPES {
@@ -332,6 +345,7 @@ impl DeviceType<'static> {
             unit_of_measurement: None,
             entity_category: None,
             icon: None,
+            enabled_by_default: None,
         }
     }
 
@@ -369,33 +383,42 @@ impl DeviceType<'static> {
             ..self
         }
     }
+
+    const fn disabled(self) -> Self {
+        Self {
+            enabled_by_default: Some(false),
+            ..self
+        }
+    }
 }
 
 /// The instance's sensors, each a diagnostics field, with its state class.
-const INSTANCE_SENSORS: [(DeviceType, Option<&str>); 5] = [
+/// The instance is a bridge, so its entities are diagnostic.
+const INSTANCE_SENSORS: [(DeviceType, Option<&str>); 4] = [
     (DeviceType::sensor("Adapter", "adapter").diagnostic(), None),
     (
-        DeviceType::sensor("MQTT reconnects", "mqtt_reconnects"),
+        DeviceType::sensor("MQTT reconnects", "mqtt_reconnects").diagnostic(),
         Some("total_increasing"),
     ),
     (
         DeviceType::sensor("Uptime", "uptime_s")
             .class("duration")
-            .unit("s"),
+            .unit("s")
+            .diagnostic(),
         None,
     ),
     (
-        DeviceType::sensor("Readings published", "readings_published"),
-        Some("measurement"),
-    ),
-    (
-        DeviceType::sensor("Readings throttled", "readings_throttled"),
+        DeviceType::sensor("Readings published", "readings_published")
+            .diagnostic()
+            .disabled(),
         Some("measurement"),
     ),
 ];
 
 /// The tags heard in the last minute.
-const TAGS_HEARD: DeviceType = DeviceType::sensor("Tags heard", "tags").icon("mdi:bluetooth");
+const TAGS_HEARD: DeviceType = DeviceType::sensor("Tags heard", "tags")
+    .diagnostic()
+    .icon("mdi:bluetooth");
 
 const TEMPERATURE: DeviceType = DeviceType::sensor("Temperature", "temperature")
     .class("temperature")
@@ -583,7 +606,7 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&instance).unwrap(),
             format!(
-                r#"{{"name":"Status","unique_id":"ruuvi2mqtt_Mac_home_status","device_class":"connectivity","state_topic":"ruuvi2mqtt/status/ruuvi2mqtt_Mac.home","value_template":"{{{{ value_json.state }}}}","payload_on":"online","payload_off":"offline","device":{{"name":"ruuvi2mqtt_Mac.home","identifiers":["ruuvi2mqtt_Mac.home"],"model":"ruuvi2mqtt","sw_version":"{}"}}}}"#,
+                r#"{{"name":"Status","unique_id":"ruuvi2mqtt_Mac_home_status","device_class":"connectivity","state_topic":"ruuvi2mqtt/status/ruuvi2mqtt_Mac.home","value_template":"{{{{ value_json.state }}}}","payload_on":"online","payload_off":"offline","entity_category":"diagnostic","device":{{"name":"ruuvi2mqtt_Mac.home","identifiers":["ruuvi2mqtt_Mac.home"],"model":"ruuvi2mqtt","sw_version":"{}"}}}}"#,
                 config::VERSION
             )
         );
@@ -601,21 +624,27 @@ mod tests {
                 "homeassistant/sensor/ruuvi2mqtt_Mac_home/mqtt_reconnects/config",
                 "homeassistant/sensor/ruuvi2mqtt_Mac_home/uptime_s/config",
                 "homeassistant/sensor/ruuvi2mqtt_Mac_home/readings_published/config",
-                "homeassistant/sensor/ruuvi2mqtt_Mac_home/readings_throttled/config",
                 "homeassistant/sensor/ruuvi2mqtt_Mac_home/tags/config",
             ]
         );
         assert_eq!(
             serde_json::to_string(&sensors[2]).unwrap(),
             format!(
-                r#"{{"name":"Uptime","unique_id":"ruuvi2mqtt_Mac_home_uptime_s","state_topic":"ruuvi2mqtt/diagnostics/ruuvi2mqtt_Mac.home","value_template":"{{{{ value_json.uptime_s }}}}","availability_topic":"ruuvi2mqtt/status/ruuvi2mqtt_Mac.home","availability_template":"{{{{ value_json.state }}}}","device_class":"duration","unit_of_measurement":"s","device":{{"name":"ruuvi2mqtt_Mac.home","identifiers":["ruuvi2mqtt_Mac.home"],"model":"ruuvi2mqtt","sw_version":"{}"}}}}"#,
+                r#"{{"name":"Uptime","unique_id":"ruuvi2mqtt_Mac_home_uptime_s","state_topic":"ruuvi2mqtt/diagnostics/ruuvi2mqtt_Mac.home","value_template":"{{{{ value_json.uptime_s }}}}","availability_topic":"ruuvi2mqtt/status/ruuvi2mqtt_Mac.home","availability_template":"{{{{ value_json.state }}}}","device_class":"duration","unit_of_measurement":"s","entity_category":"diagnostic","device":{{"name":"ruuvi2mqtt_Mac.home","identifiers":["ruuvi2mqtt_Mac.home"],"model":"ruuvi2mqtt","sw_version":"{}"}}}}"#,
                 config::VERSION
             )
         );
         assert_eq!(
-            serde_json::to_string(&sensors[5]).unwrap(),
+            serde_json::to_string(&sensors[3]).unwrap(),
             format!(
-                r#"{{"name":"Tags heard","unique_id":"ruuvi2mqtt_Mac_home_tags","state_class":"measurement","state_topic":"ruuvi2mqtt/diagnostics/ruuvi2mqtt_Mac.home","value_template":"{{{{ value_json.tags | count }}}}","json_attributes_topic":"ruuvi2mqtt/diagnostics/ruuvi2mqtt_Mac.home","json_attributes_template":"{{{{ value_json.tags | tojson }}}}","availability_topic":"ruuvi2mqtt/status/ruuvi2mqtt_Mac.home","availability_template":"{{{{ value_json.state }}}}","icon":"mdi:bluetooth","device":{{"name":"ruuvi2mqtt_Mac.home","identifiers":["ruuvi2mqtt_Mac.home"],"model":"ruuvi2mqtt","sw_version":"{}"}}}}"#,
+                r#"{{"name":"Readings published","unique_id":"ruuvi2mqtt_Mac_home_readings_published","state_class":"measurement","state_topic":"ruuvi2mqtt/diagnostics/ruuvi2mqtt_Mac.home","value_template":"{{{{ value_json.readings_published }}}}","availability_topic":"ruuvi2mqtt/status/ruuvi2mqtt_Mac.home","availability_template":"{{{{ value_json.state }}}}","entity_category":"diagnostic","enabled_by_default":false,"device":{{"name":"ruuvi2mqtt_Mac.home","identifiers":["ruuvi2mqtt_Mac.home"],"model":"ruuvi2mqtt","sw_version":"{}"}}}}"#,
+                config::VERSION
+            )
+        );
+        assert_eq!(
+            serde_json::to_string(&sensors[4]).unwrap(),
+            format!(
+                r#"{{"name":"Tags heard","unique_id":"ruuvi2mqtt_Mac_home_tags","state_class":"measurement","state_topic":"ruuvi2mqtt/diagnostics/ruuvi2mqtt_Mac.home","value_template":"{{{{ value_json.tags | count }}}}","json_attributes_topic":"ruuvi2mqtt/diagnostics/ruuvi2mqtt_Mac.home","json_attributes_template":"{{{{ value_json.tags | tojson }}}}","availability_topic":"ruuvi2mqtt/status/ruuvi2mqtt_Mac.home","availability_template":"{{{{ value_json.state }}}}","entity_category":"diagnostic","icon":"mdi:bluetooth","device":{{"name":"ruuvi2mqtt_Mac.home","identifiers":["ruuvi2mqtt_Mac.home"],"model":"ruuvi2mqtt","sw_version":"{}"}}}}"#,
                 config::VERSION
             )
         );
@@ -626,6 +655,7 @@ mod tests {
         assert_eq!(
             stale_topics(&config(config::Model::Air)),
             [
+                "homeassistant/sensor/test/readings_throttled/config",
                 "homeassistant/sensor/ruuvi_aa12bb34cc56/luminosity/config",
                 "homeassistant/sensor/ruuvi_aa12bb34cc56/battery/config",
                 "homeassistant/binary_sensor/ruuvi_aa12bb34cc56/battery_low/config",
@@ -633,7 +663,7 @@ mod tests {
             ]
         );
         let tag = stale_topics(&config(config::Model::Tag));
-        assert_eq!(tag.len(), 10);
+        assert_eq!(tag.len(), 11);
         assert_eq!(
             tag.last().unwrap(),
             "homeassistant/binary_sensor/ruuvi_aa12bb34cc56/calibrating/config"
