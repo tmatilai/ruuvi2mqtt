@@ -146,7 +146,7 @@ ESPUP_VERSION := 0.19.0
 LDPROXY_VERSION := 0.3.5
 # The Xtensa Rust toolchain (`+esp`). CI builds ESP32-S3 with it too.
 # renovate: datasource=github-releases depName=esp-rs/rust-build
-XTENSA_TOOLCHAIN_VERSION := 1.97.0.0
+XTENSA_TOOLCHAIN_VERSION := 1.100.0.0
 
 .PHONY: setup
 setup: ## Install the pinned tools and Xtensa toolchain
