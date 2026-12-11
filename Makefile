@@ -71,6 +71,10 @@ setup: ## Install the tools for the app and the ESP32 firmware
 $(ARCHS): ## Build for the specified architecture
 	cross build --target $(TARGET_ARCH_$@)
 
+.PHONY: .complete
+.complete:
+	@printf '%s\n' PRETTIER_MODE= VERSION= PRETTIER_MODE=--check PRETTIER_MODE=--write
+
 .PHONY: release
 release: ## Prepare the release PR: make release VERSION=1.2.3
 	script/release $(VERSION)

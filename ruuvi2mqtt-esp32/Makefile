@@ -79,6 +79,7 @@ endif
 CHIP ?= esp32c6
 
 # --- Derive target triple and toolchain from CHIP ---
+CHIPS := esp32 esp32c3 esp32c5 esp32c6 esp32s3
 ifeq ($(CHIP),esp32)
   TARGET := xtensa-esp32-espidf
   TOOLCHAIN := +esp
@@ -95,7 +96,7 @@ else ifeq ($(CHIP),esp32s3)
   TARGET := xtensa-esp32s3-espidf
   TOOLCHAIN := +esp
 else
-  $(error Unsupported CHIP=$(CHIP). Use: esp32, esp32c3, esp32c5, esp32c6, esp32s3)
+  $(error Unsupported CHIP=$(CHIP). Use one of: $(CHIPS))
 endif
 ifneq ($(and $(filter ota,$(MAKECMDGOALS)),$(filter esp32,$(CHIP))),)
   $(error The original ESP32 takes no OTA updates, see README.md)
@@ -135,6 +136,16 @@ help: ## Show this help
 	@echo '               (`make boards` lists the attached boards)'
 	@echo ''
 	@echo 'Print the commands that make runs: make <target> V=1'
+
+.PHONY: .complete
+.complete:
+	@printf '%s\n' BOARD= CHIP= ESPFLASH_BAUD= ESPFLASH_PORT= REF= SECS= \
+	  SIGNING_KEY= SIGNING_KEY_CMD= V= WAIT= \
+	  $(addprefix BOARD=,$(basename $(notdir $(wildcard boards/*.mk)))) \
+	  $(addprefix CHIP=,$(CHIPS)) \
+	  $(addprefix ESPFLASH_PORT=,$(wildcard /dev/cu.usb* /dev/cu.wchusb* /dev/ttyACM* /dev/ttyUSB*)) \
+	  REF=HEAD V=1
+	@git for-each-ref --format='REF=%(refname:short)' refs/heads refs/tags 2>/dev/null || true
 
 # --- Toolchain setup -------------------------------------------------------
 # Tool versions are bumped by Renovate. Re-run `make setup` after pulling.

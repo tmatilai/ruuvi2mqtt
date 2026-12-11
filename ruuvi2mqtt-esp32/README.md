@@ -282,6 +282,9 @@ All available targets:
 make help
 ```
 
+For the completion of the variables, such as `BOARD`, see
+[Shell completion](../README.md#shell-completion).
+
 ## OTA updates
 
 `make ota BOARD=<name>` builds the firmware, signs it, and installs it on the
