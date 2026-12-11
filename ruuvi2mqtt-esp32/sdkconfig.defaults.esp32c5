@@ -1,0 +1,21 @@
+# The C5's 384 KB of SRAM is short of heap for TLS while BLE, Wi-Fi and the
+# status page run, in the continuous mode.
+
+# About 28 KB more heap. The Wi-Fi driver runs slower from flash.
+CONFIG_ESP_WIFI_IRAM_OPT=n
+CONFIG_ESP_WIFI_EXTRA_IRAM_OPT=n
+CONFIG_ESP_WIFI_RX_IRAM_OPT=n
+CONFIG_ESP_WIFI_SLP_IRAM_OPT=n
+
+# mbedTLS allocates its record buffers per record, and frees the CA
+# certificates after the handshake.
+CONFIG_MBEDTLS_DYNAMIC_BUFFER=y
+CONFIG_MBEDTLS_DYNAMIC_FREE_CONFIG_DATA=y
+CONFIG_MBEDTLS_DYNAMIC_FREE_CA_CERT=y
+
+# mDNS queues each received packet, with its Wi-Fi buffer of about 1.8 KB,
+# for the mDNS task. A full queue of the default 16 holds about 30 KB while a
+# TLS handshake in the MQTT task keeps the mDNS task waiting. Above the MQTT
+# task's priority, the mDNS task empties its queue during the handshake.
+CONFIG_MDNS_TASK_PRIORITY=6
+CONFIG_MDNS_ACTION_QUEUE_LEN=8
