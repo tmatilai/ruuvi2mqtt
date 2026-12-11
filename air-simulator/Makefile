@@ -45,9 +45,9 @@ ifneq ($(filter $(PORT_TARGETS),$(MAKECMDGOALS)),)
   export ESPFLASH_PORT
 endif
 
-# Target chip: esp32c3, esp32c5, esp32c6 or esp32s3. The original ESP32
-# has no Bluetooth 5.
+# Target chip. The original ESP32 has no Bluetooth 5.
 CHIP ?= esp32c6
+CHIPS := esp32c3 esp32c5 esp32c6 esp32s3
 
 ifeq ($(CHIP),esp32c3)
   TARGET := riscv32imc-esp-espidf
@@ -62,7 +62,7 @@ else ifeq ($(CHIP),esp32s3)
   TARGET := xtensa-esp32s3-espidf
   TOOLCHAIN := +esp
 else
-  $(error Unsupported CHIP=$(CHIP). Use: esp32c3, esp32c5, esp32c6, esp32s3)
+  $(error Unsupported CHIP=$(CHIP). Use one of: $(CHIPS))
 endif
 
 # A target directory per chip, as in ../ruuvi2mqtt-esp32.
@@ -79,6 +79,13 @@ HOST_TARGET := --target host-tuple
 .PHONY: help
 help: ## Show this help
 	@grep -hE '^[a-zA-Z-][a-zA-Z0-9_\.-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-10s\033[0m %s\n", $$1, $$2}'
+
+.PHONY: .complete
+.complete:
+	@printf '%s\n' BOARD= CHIP= ESPFLASH_PORT= SECS= \
+	  $(addprefix BOARD=,$(basename $(notdir $(wildcard $(BOARDS_DIR)/*.mk)))) \
+	  $(addprefix CHIP=,$(CHIPS)) \
+	  $(addprefix ESPFLASH_PORT=,$(wildcard /dev/cu.usb* /dev/cu.wchusb* /dev/ttyACM* /dev/ttyUSB*))
 
 .PHONY: lint
 lint: ## Format and lint

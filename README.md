@@ -149,3 +149,29 @@ misses one.
 bumps the pinned versions, so re-run it after pulling. `make lint` also formats
 the Markdown files with Prettier and checks their links, which needs Node.js,
 and checks the spelling with typos. `make help` lists the other targets.
+
+### Shell completion
+
+`completions/` has Bash, fish and zsh completion for the Makefile variables and
+their values, such as `make ota BOARD=<tab>`. Each Makefile's `.complete` target
+prints a line `<name>=` per variable and `<name>=<value>` per value.
+
+For Bash, source the file in `~/.bashrc` after bash-completion 2, which
+completes the targets:
+
+```sh
+source <checkout>/completions/make-variables.bash
+```
+
+For fish, link the file into `conf.d`, not `completions`, where it would hide
+fish's own make completion:
+
+```sh
+ln -s $PWD/completions/make-variables.fish ~/.config/fish/conf.d/
+```
+
+For zsh, source the file in `~/.zshrc` after `compinit`:
+
+```sh
+source <checkout>/completions/make-variables.zsh
+```
