@@ -380,7 +380,9 @@ impl EventLoop {
             MqttEvent::Incoming(Incoming::ConnAck(conn))
                 if conn.code == ConnectReturnCode::Success =>
             {
-                let topic = format!("{}#", self.state_topic_prefix);
+                // `#` would also match the boards' OTA images, which exceed
+                // rumqttc's packet size limit.
+                let topic = format!("{}+", self.state_topic_prefix);
                 log::debug!("Subscribing to: {topic}");
                 if let Err(err) = self.client.subscribe(&topic, QoS::AtMostOnce).await {
                     log::error!("Failed to subscribe: {err}");

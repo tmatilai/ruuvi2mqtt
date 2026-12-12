@@ -121,14 +121,14 @@ sensor counts the tags, with `tags` as its attributes.
 ### Multiple instances
 
 Several instances, and the [ESP32 firmware](./ruuvi2mqtt-esp32/), can hear the
-same tags. Each instance subscribes to `<base_topic>/#`, so a publish from any
-of them restarts the tag's `throttle` timer on all instances. When the timer
-runs out, each instance holds its next reading for 0–700 ms: up to 600 ms by
-signal strength, plus up to 100 ms of random jitter. The closest instance
-usually publishes first, and the others see its message and skip theirs.
-Instances with a similar signal take turns, and now and then both publish. Each
-reading has a `publisher` field with the MQTT client ID of the instance that
-sent it.
+same tags. Each instance subscribes to the readings, `<base_topic>/+`, so a
+publish from any of them restarts the tag's `throttle` timer on all instances.
+When the timer runs out, each instance holds its next reading for 0–700 ms: up
+to 600 ms by signal strength, plus up to 100 ms of random jitter. The closest
+instance usually publishes first, and the others see its message and skip
+theirs. Instances with a similar signal take turns, and now and then both
+publish. Each reading has a `publisher` field with the MQTT client ID of the
+instance that sent it.
 
 Use the same `throttle` on every instance. Different values work, but the
 instance with the shortest one publishes every tag it hears.
