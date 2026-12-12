@@ -14,8 +14,10 @@ const AD_MANUFACTURER_DATA: u8 = 0xFF;
 const FLAGS_GENERAL_NO_BREDR: u8 = 0x06;
 
 const FLAG_CALIBRATING: u8 = 0x01;
-const FLAG_VOC_BIT8: u8 = 0x40;
-const FLAG_NOX_BIT8: u8 = 0x80;
+// Bit 0 of the VOC and `NOx` indexes, as `re_encode_u9` in
+// <https://github.com/ruuvi/ruuvi.endpoints.c> encodes them.
+const FLAG_VOC_BIT0: u8 = 0x40;
+const FLAG_NOX_BIT0: u8 = 0x80;
 
 /// One sample.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -75,8 +77,8 @@ impl Reading {
         self.write_climate(&mut b[1..7]);
         b[7..9].copy_from_slice(&pm(self.pm2_5));
         b[9..11].copy_from_slice(&self.co2.to_be_bytes());
-        b[11] = low_byte(self.voc);
-        b[12] = low_byte(self.nox);
+        b[11] = index_byte(self.voc);
+        b[12] = index_byte(self.nox);
         b[13] = luminosity_code(self.luminosity);
         // b[14] is reserved.
         b[15] = low_byte(self.sequence);
@@ -96,8 +98,8 @@ impl Reading {
         b[11..13].copy_from_slice(&pm(self.pm4));
         b[13..15].copy_from_slice(&pm(self.pm10));
         b[15..17].copy_from_slice(&self.co2.to_be_bytes());
-        b[17] = low_byte(self.voc);
-        b[18] = low_byte(self.nox);
+        b[17] = index_byte(self.voc);
+        b[18] = index_byte(self.nox);
         b[19..22].copy_from_slice(&u24(scale(self.luminosity, 100.0)));
         // b[22..25] is reserved.
         b[25..28].copy_from_slice(&u24(self.sequence));
@@ -122,11 +124,11 @@ impl Reading {
         if self.calibrating {
             flags |= FLAG_CALIBRATING;
         }
-        if self.voc & 0x100 != 0 {
-            flags |= FLAG_VOC_BIT8;
+        if self.voc & 1 != 0 {
+            flags |= FLAG_VOC_BIT0;
         }
-        if self.nox & 0x100 != 0 {
-            flags |= FLAG_NOX_BIT8;
+        if self.nox & 1 != 0 {
+            flags |= FLAG_NOX_BIT0;
         }
         flags
     }
@@ -208,6 +210,11 @@ fn u24(value: u32) -> [u8; 3] {
 
 fn low_byte(value: impl Into<u32>) -> u8 {
     value.into().to_le_bytes()[0]
+}
+
+/// Returns bits 8–1 of a VOC or `NOx` index.
+fn index_byte(index: u16) -> u8 {
+    low_byte(index >> 1)
 }
 
 /// Which advertising sets to run.
@@ -358,8 +365,8 @@ mod tests {
             pm4: 121.3,
             pm10: 455.4,
             co2: 201,
-            voc: 10,
-            nox: 2,
+            voc: 20,
+            nox: 4,
             luminosity: 13_027.0,
             sequence: 0x00DE_CDEE,
             calibrating: true,
@@ -393,8 +400,8 @@ mod tests {
     #[test]
     fn format6_matches_the_spec_vector() {
         let reading = Reading {
-            voc: 5,
-            nox: 1,
+            voc: 10,
+            nox: 2,
             luminosity: 13_026.67,
             sequence: 0xCD,
             calibrating: false,
@@ -407,19 +414,31 @@ mod tests {
         assert_eq!(reading.format6(&MAC), expected);
     }
 
+    /// Returns the VOC byte, the `NOx` byte and the flags of a reading's E1
+    /// and format 6 payloads.
+    fn index_bytes(reading: &Reading) -> [[u8; 3]; 2] {
+        let e1 = reading.e1(&MAC);
+        let format6 = reading.format6(&MAC);
+        [
+            [e1[17], e1[18], e1[28]],
+            [format6[11], format6[12], format6[16]],
+        ]
+    }
+
     #[test]
-    fn high_indexes_set_the_flag_bits() {
-        let reading = Reading {
-            voc: 500,
-            nox: 300,
-            ..spec_reading()
-        };
-        for values in [
-            decode(&legacy_adv_data(&reading, &MAC)),
-            decode(&extended_adv_data(&reading, &MAC)),
+    fn index_bit_0_goes_to_the_flags() {
+        for (voc, nox, calibrating, bytes) in [
+            (101, 1, true, [0x32, 0x00, 0xC1]),
+            (70, 1, false, [0x23, 0x00, 0x80]),
+            (500, 300, false, [0xFA, 0x96, 0x00]),
         ] {
-            assert_eq!(values.voc_index(), Some(500));
-            assert_eq!(values.nox_index(), Some(300));
+            let reading = Reading {
+                voc,
+                nox,
+                calibrating,
+                ..spec_reading()
+            };
+            assert_eq!(index_bytes(&reading), [bytes; 2], "{voc} {nox}");
         }
     }
 
@@ -440,8 +459,13 @@ mod tests {
         assert_eq!(e1.pm4_0_as_nanograms_per_cubic_meter(), Some(11_500));
         assert_eq!(e1.pm10_0_as_nanograms_per_cubic_meter(), Some(11_600));
         assert_eq!(e1.carbon_dioxide_as_ppm(), Some(886));
-        assert_eq!(e1.voc_index(), Some(160));
-        assert_eq!(e1.nox_index(), Some(10));
+        // TODO(lautat/ruuvi-sensor-protocol-rs#3): Expect VOC 160 and NOx 10, and
+        // drop the README's exception for them, once a release has the fix.
+        assert_eq!(
+            (e1.voc_index(), e1.nox_index()),
+            (Some(80), Some(5)),
+            "ruuvi-sensor-protocol decodes VOC and NOx correctly now: see the TODO here",
+        );
         assert_eq!(e1.luminosity_as_millilux(), Some(79_400));
         assert_eq!(e1.measurement_sequence_number(), Some(0x23_4567));
         assert_eq!(e1.mac_address(), Some(MAC));

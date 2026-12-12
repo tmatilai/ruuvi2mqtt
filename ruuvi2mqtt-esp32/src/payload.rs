@@ -1,11 +1,12 @@
 //! A reading's JSON, as the app publishes it, and an Air's format 6 versus E1.
 
 use ruuvi_sensor_protocol::{
-    BatteryPotential, Calibration, CarbonDioxide, Humidity, Luminosity, NitrogenOxides,
-    ParticulateMatter, Pressure, SensorValues, Temperature, TransmitterPower,
-    VolatileOrganicCompounds,
+    BatteryPotential, Calibration, CarbonDioxide, Humidity, Luminosity, ParticulateMatter,
+    Pressure, SensorValues, Temperature, TransmitterPower,
 };
 use serde::Serialize;
+
+use crate::air_index;
 
 /// JSON-serializable sensor reading.
 ///
@@ -48,15 +49,16 @@ struct SensorPayload<'a> {
     publisher: &'a str,
 }
 
-/// Builds the JSON payload from the decoded values. `publisher` is the MQTT
-/// client ID.
+/// Builds the JSON payload from `data`, the manufacturer data that starts
+/// with the format byte, and the values `v` decoded from it. `publisher` is
+/// the MQTT client ID.
 ///
 /// # Panics
 ///
 /// Never: the payload is plain data, which always serializes.
 #[allow(clippy::cast_precision_loss)] // sensor value ranges are well within f32 precision
 #[must_use]
-pub fn encode(v: &SensorValues, publisher: &str) -> String {
+pub fn encode(data: &[u8], v: &SensorValues, publisher: &str) -> String {
     let temperature = v.temperature_as_millicelsius().map(|t| t as f32 / 1000.0);
     let humidity = v.humidity_as_ppm().map(|h| h as f32 / 10_000.0);
     let pressure = v.pressure_as_pascals().map(|p| p as f32 / 100.0);
@@ -78,6 +80,7 @@ pub fn encode(v: &SensorValues, publisher: &str) -> String {
     let micrograms = |ng: u32| ng as f32 / 1000.0;
     let pm2_5 = v.pm2_5_as_nanograms_per_cubic_meter().map(micrograms);
     let co2 = v.carbon_dioxide_as_ppm();
+    let (voc, nox) = air_index::decode(data);
 
     let payload = SensorPayload {
         temperature,
@@ -91,8 +94,8 @@ pub fn encode(v: &SensorValues, publisher: &str) -> String {
         pm2_5,
         pm4: v.pm4_0_as_nanograms_per_cubic_meter().map(micrograms),
         pm10: v.pm10_0_as_nanograms_per_cubic_meter().map(micrograms),
-        voc: v.voc_index(),
-        nox: v.nox_index(),
+        voc,
+        nox,
         luminosity: v.luminosity_as_millilux().map(|mlx| mlx as f32 / 1000.0),
         iaqs: pm2_5.zip(co2).map(|(pm2_5, co2)| iaqs(pm2_5, co2)),
         calibrating: v.calibration_in_progress(),
@@ -103,9 +106,9 @@ pub fn encode(v: &SensorValues, publisher: &str) -> String {
 }
 
 /// Data format 6, an Air's legacy advertisement.
-const FORMAT_6: u8 = 6;
+pub(crate) const FORMAT_6: u8 = 6;
 /// Data format E1, an Air's extended advertisement.
-const FORMAT_E1: u8 = 0xE1;
+pub(crate) const FORMAT_E1: u8 = 0xE1;
 
 /// Whether a reading in data format `format` replaces one in `previous`
 /// from the same device. An Air sends formats 6 and E1. Only E1 has PM1,
@@ -151,7 +154,7 @@ mod tests {
 
     fn encode_raw(data: &[u8]) -> String {
         let values = SensorValues::from_manufacturer_specific_data(0x0499, data).unwrap();
-        encode(&values, "esp32-test")
+        encode(data, &values, "esp32-test")
     }
 
     // Test vectors from the Ruuvi data format 5 specification.
@@ -186,7 +189,7 @@ mod tests {
         ];
         assert_eq!(
             encode_raw(&data),
-            r#"{"temperature":29.5,"humidity":55.3,"pressure":1011.02,"co2":201,"pm1":10.1,"pm2_5":11.2,"pm4":121.3,"pm10":455.4,"voc":10,"nox":2,"luminosity":13027.0,"iaqs":81,"calibrating":true,"publisher":"esp32-test"}"#
+            r#"{"temperature":29.5,"humidity":55.3,"pressure":1011.02,"co2":201,"pm1":10.1,"pm2_5":11.2,"pm4":121.3,"pm10":455.4,"voc":20,"nox":4,"luminosity":13027.0,"iaqs":81,"calibrating":true,"publisher":"esp32-test"}"#
         );
     }
 
@@ -198,7 +201,7 @@ mod tests {
         ];
         assert_eq!(
             encode_raw(&data),
-            r#"{"temperature":29.5,"humidity":55.3,"pressure":1011.02,"co2":201,"pm2_5":11.2,"voc":5,"nox":1,"luminosity":13026.67,"iaqs":81,"calibrating":false,"publisher":"esp32-test"}"#
+            r#"{"temperature":29.5,"humidity":55.3,"pressure":1011.02,"co2":201,"pm2_5":11.2,"voc":10,"nox":2,"luminosity":13026.67,"iaqs":81,"calibrating":false,"publisher":"esp32-test"}"#
         );
     }
 

@@ -49,4 +49,5 @@ Compile-time environment variables:
   full brightness.
 
 `make test` runs the encoder's tests on the host. They check it against the
-specs' test vectors and ruuvi-sensor-protocol's decoder.
+specs' test vectors, and against ruuvi-sensor-protocol's decoder except VOC and
+NOx, which 0.7.0 decodes wrong.

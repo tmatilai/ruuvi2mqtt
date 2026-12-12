@@ -6,9 +6,9 @@ use std::time::{Duration, Instant};
 use crate::ruuvi::{BDAddr, SensorData};
 
 /// Data format 6, an Air's legacy advertisement.
-const FORMAT_6: u8 = 6;
+pub(super) const FORMAT_6: u8 = 6;
 /// Data format E1, an Air's extended advertisement.
-const FORMAT_E1: u8 = 0xE1;
+pub(super) const FORMAT_E1: u8 = 0xE1;
 
 /// How long an E1 reading holds off format 6. E1 arrives about every
 /// 300 ms while it's received at all.

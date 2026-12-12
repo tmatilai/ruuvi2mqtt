@@ -114,7 +114,11 @@ pub fn scan(start: Instant) -> anyhow::Result<Scan> {
                         }
                     };
 
-                    let payload = payload::encode(&values, config::get().mqtt_client_id.as_str());
+                    let payload = payload::encode(
+                        mfr_data.payload,
+                        &values,
+                        config::get().mqtt_client_id.as_str(),
+                    );
                     debug!("Ruuvi data: [{mac}] {} dBm -> {payload}", device.rssi());
 
                     if state

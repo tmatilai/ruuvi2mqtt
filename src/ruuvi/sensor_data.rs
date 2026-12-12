@@ -2,12 +2,16 @@
 //! check.
 
 use ruuvi_sensor_protocol::{
-    BatteryPotential, Calibration, CarbonDioxide, Humidity, Luminosity, NitrogenOxides,
-    ParticulateMatter, Pressure, SensorValues, Temperature, TransmitterPower,
-    VolatileOrganicCompounds,
+    BatteryPotential, Calibration, CarbonDioxide, Humidity, Luminosity, ParticulateMatter,
+    Pressure, SensorValues, Temperature, TransmitterPower,
 };
 
 use crate::ruuvi::BDAddr;
+use crate::ruuvi::formats::{FORMAT_6, FORMAT_E1};
+
+const NOT_AVAILABLE: u16 = 0x1FF;
+const VOC_FLAG_BIT: u8 = 6;
+const NOX_FLAG_BIT: u8 = 7;
 
 #[derive(Debug)]
 pub struct SensorData {
@@ -17,15 +21,22 @@ pub struct SensorData {
     /// The last RSSI `BlueZ` reported, in dBm.
     pub rssi: Option<i16>,
     values: SensorValues,
+    voc: Option<u16>,
+    nox: Option<u16>,
 }
 
 impl SensorData {
-    pub const fn new(bdaddr: BDAddr, format: u8, rssi: Option<i16>, values: SensorValues) -> Self {
+    /// Builds a reading from `payload`, the manufacturer data that starts
+    /// with the format byte, and the `values` decoded from it.
+    pub fn new(bdaddr: BDAddr, payload: &[u8], rssi: Option<i16>, values: SensorValues) -> Self {
+        let (voc, nox) = air_indexes(payload);
         Self {
             bdaddr,
-            format,
+            format: payload[0],
             rssi,
             values,
+            voc,
+            nox,
         }
     }
 
@@ -96,12 +107,12 @@ impl SensorData {
             .map(micrograms)
     }
 
-    pub fn voc(&self) -> Option<u16> {
-        self.values.voc_index()
+    pub const fn voc(&self) -> Option<u16> {
+        self.voc
     }
 
-    pub fn nox(&self) -> Option<u16> {
-        self.values.nox_index()
+    pub const fn nox(&self) -> Option<u16> {
+        self.nox
     }
 
     #[allow(clippy::cast_precision_loss)]
@@ -118,6 +129,32 @@ impl SensorData {
     pub fn calibrating(&self) -> Option<bool> {
         self.values.calibration_in_progress()
     }
+}
+
+// TODO(lautat/ruuvi-sensor-protocol-rs#3): Remove `air_indexes` and use the
+// crate's `voc_index()` and `nox_index()` once a release has the fix.
+
+/// Returns the VOC and `NOx` indexes of a data format E1 or 6 payload, which
+/// starts with the format byte. Other formats have none.
+///
+/// A payload byte holds bits 8–1 of an index and a flag bit holds bit 0, as in
+/// the format specs and in Ruuvi's encoder (`re_encode_u9` in
+/// <https://github.com/ruuvi/ruuvi.endpoints.c>). ruuvi-sensor-protocol 0.7.0
+/// reads the flag bit as bit 8, as Ruuvi's encoder did before July 2025.
+fn air_indexes(payload: &[u8]) -> (Option<u16>, Option<u16>) {
+    let (voc, nox, flags) = match payload.first() {
+        Some(&FORMAT_E1) => (17, 18, 28),
+        Some(&FORMAT_6) => (11, 12, 16),
+        _ => return (None, None),
+    };
+    let Some(&flags) = payload.get(flags) else {
+        return (None, None);
+    };
+    let index = |offset: usize, flag_bit: u8| {
+        let value = (u16::from(payload[offset]) << 1) | u16::from((flags >> flag_bit) & 1);
+        (value != NOT_AVAILABLE).then_some(value)
+    };
+    (index(voc, VOC_FLAG_BIT), index(nox, NOX_FLAG_BIT))
 }
 
 /// Ruuvi's indoor air quality score, 0–100, rounded like Ruuvi's apps.
@@ -140,7 +177,7 @@ fn micrograms(nanograms: u32) -> f32 {
 mod tests {
     use ruuvi_sensor_protocol::SensorValues;
 
-    use super::{SensorData, iaqs};
+    use super::{SensorData, air_indexes, iaqs};
     use crate::ruuvi::BDAddr;
 
     /// Builds a `SensorData` from optional temperature (millicelsius) and battery (millivolts)
@@ -165,12 +202,33 @@ mod tests {
             5, t1, t2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, pow1, pow2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
         ];
         let values = SensorValues::from_manufacturer_specific_data(0x0499, payload).unwrap();
-        SensorData::new(BDAddr::from([0u8; 6]), 5, None, values)
+        SensorData::new(BDAddr::from([0u8; 6]), &payload, None, values)
     }
 
     fn decode(payload: &[u8]) -> SensorData {
         let values = SensorValues::from_manufacturer_specific_data(0x0499, payload).unwrap();
-        SensorData::new(BDAddr::from([0u8; 6]), payload[0], None, values)
+        SensorData::new(BDAddr::from([0u8; 6]), payload, None, values)
+    }
+
+    /// Returns an E1 payload with the given VOC byte, `NOx` byte and flags.
+    fn e1(voc: u8, nox: u8, flags: u8) -> [u8; 40] {
+        #[rustfmt::skip]
+        let payload = [
+            0xE1, 0x10, 0xCC, 0x36, 0xB0, 0xC8, 0x7D, 0x00, 0x0C, 0x00, 0x0F, 0x00, 0x10, 0x00,
+            0x11, 0x02, 0x64, voc, nox, 0x00, 0x21, 0x40, 0xFF, 0xFF, 0xFF, 0x00, 0x12, 0x34,
+            flags, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0x01,
+        ];
+        payload
+    }
+
+    /// Returns a format 6 payload with the given VOC byte, `NOx` byte and flags.
+    fn format_6(voc: u8, nox: u8, flags: u8) -> [u8; 20] {
+        #[rustfmt::skip]
+        let payload = [
+            0x06, 0x10, 0xCC, 0x36, 0xB0, 0xC8, 0x7D, 0x00, 0x0F, 0x02, 0x64, voc, nox, 0x9A,
+            0xFF, 0x34, flags, 0xDD, 0xEE, 0x01,
+        ];
+        payload
     }
 
     // Test vectors from the Ruuvi data format E1 and 6 specifications.
@@ -187,8 +245,8 @@ mod tests {
         assert_eq!(s.pm2_5(), Some(11.2));
         assert_eq!(s.pm4(), Some(121.3));
         assert_eq!(s.pm10(), Some(455.4));
-        assert_eq!(s.voc(), Some(10));
-        assert_eq!(s.nox(), Some(2));
+        assert_eq!(s.voc(), Some(20));
+        assert_eq!(s.nox(), Some(4));
         assert_eq!(s.luminosity(), Some(13027.0));
         assert_eq!(s.iaqs(), Some(81));
         assert_eq!(s.calibrating(), Some(true));
@@ -205,9 +263,46 @@ mod tests {
         assert_eq!(s.pm2_5(), Some(11.2));
         assert_eq!(s.pm4(), None);
         assert_eq!(s.pm10(), None);
+        assert_eq!(s.voc(), Some(10));
+        assert_eq!(s.nox(), Some(2));
         assert_eq!(s.luminosity(), Some(13026.67));
         assert_eq!(s.iaqs(), Some(81));
         assert_eq!(s.calibrating(), Some(false));
+    }
+
+    #[test]
+    fn air_indexes_take_bit_0_from_the_flags() {
+        for (payload, voc, nox, calibrating) in [
+            (&e1(0x32, 0x00, 0xFD)[..], 101, 1, true),
+            (&format_6(0x32, 0x00, 0xD5)[..], 101, 1, true),
+            (&e1(0x23, 0x00, 0xB8)[..], 70, 1, false),
+            (&e1(0xFA, 0xFA, 0x00)[..], 500, 500, false),
+        ] {
+            let s = decode(payload);
+            assert_eq!(s.voc(), Some(voc));
+            assert_eq!(s.nox(), Some(nox));
+            assert_eq!(s.calibrating(), Some(calibrating));
+        }
+    }
+
+    #[test]
+    fn air_indexes_not_available() {
+        assert_eq!(air_indexes(&e1(0xFF, 0xFF, 0xC0)), (None, None));
+        assert_eq!(air_indexes(&format_6(0xFF, 0x00, 0x40)), (None, Some(0)));
+        assert_eq!(air_indexes(&e1(0, 0, 0)[..28]), (None, None));
+    }
+
+    #[test]
+    fn crate_decodes_air_indexes_wrong() {
+        use ruuvi_sensor_protocol::{NitrogenOxides, VolatileOrganicCompounds};
+
+        let values =
+            SensorValues::from_manufacturer_specific_data(0x0499, e1(0x32, 0x00, 0xFD)).unwrap();
+        assert_eq!(
+            (values.voc_index(), values.nox_index()),
+            (Some(306), Some(256)),
+            "ruuvi-sensor-protocol decodes VOC and NOx correctly now: see the TODO on `air_indexes`",
+        );
     }
 
     // Computed from the formula; Ruuvi publishes no test vectors.

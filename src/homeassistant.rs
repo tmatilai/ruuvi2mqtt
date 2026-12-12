@@ -511,7 +511,7 @@ mod tests {
     fn reading(payload: &[u8]) -> String {
         let config = mqtt();
         let values = SensorValues::from_manufacturer_specific_data(0x0499, payload).unwrap();
-        let data = ruuvi::SensorData::new(BDAddr::from([0u8; 6]), payload[0], None, values);
+        let data = ruuvi::SensorData::new(BDAddr::from([0u8; 6]), payload, None, values);
         serde_json::to_string(&SensorData::new(&data, &config)).unwrap()
     }
 
@@ -538,7 +538,7 @@ mod tests {
         ]);
         assert_eq!(
             json,
-            r#"{"humidity":55.3,"pressure":1011.02,"temperature":29.5,"battery":null,"battery_low":null,"tx_power":null,"co2":201,"pm2_5":11.2,"voc":5,"nox":1,"luminosity":13026.67,"iaqs":81,"calibrating":false,"publisher":"test"}"#
+            r#"{"humidity":55.3,"pressure":1011.02,"temperature":29.5,"battery":null,"battery_low":null,"tx_power":null,"co2":201,"pm2_5":11.2,"voc":10,"nox":2,"luminosity":13026.67,"iaqs":81,"calibrating":false,"publisher":"test"}"#
         );
     }
 

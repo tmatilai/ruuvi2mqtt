@@ -20,7 +20,7 @@ pub fn reading(publisher: &str) -> String {
 /// A format 6 reading: no PM1, PM4 or PM10.
 pub fn air_reading(publisher: &str) -> String {
     format!(
-        r#"{{"humidity":55.3,"pressure":1011.02,"temperature":29.5,"battery":null,"battery_low":null,"tx_power":null,"co2":201,"pm2_5":11.2,"voc":5,"nox":1,"luminosity":13026.67,"iaqs":81,"calibrating":false,"publisher":"{publisher}"}}"#
+        r#"{{"humidity":55.3,"pressure":1011.02,"temperature":29.5,"battery":null,"battery_low":null,"tx_power":null,"co2":201,"pm2_5":11.2,"voc":10,"nox":2,"luminosity":13026.67,"iaqs":81,"calibrating":false,"publisher":"{publisher}"}}"#
     )
 }
 
