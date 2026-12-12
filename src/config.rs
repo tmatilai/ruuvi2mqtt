@@ -128,7 +128,7 @@ impl Config {
     }
 }
 
-/// The base topic is used both for publishing and for a `<base_topic>/#`
+/// The base topic is used both for publishing and for a `<base_topic>/+`
 /// subscription, so wildcards and a leading `$` would break it.
 fn validate_base_topic(topic: &str) -> Result<String> {
     let topic = topic.trim_end_matches('/');
