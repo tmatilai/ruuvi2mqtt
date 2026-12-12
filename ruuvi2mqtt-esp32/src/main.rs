@@ -361,15 +361,39 @@ fn run(number: u32, nvs: Result<EspDefaultNvsPartition, EspError>) -> anyhow::Re
     }
     anyhow::ensure!(!scan_failed, "BLE scan failed");
     install::mark_valid();
-    if mqtt.start_install(INSTALL_STALL_TIMEOUT) {
-        // Each chunk moves the cycle timeout, so that a slow broker can
-        // finish the image.
-        mqtt.wait_install(INSTALL_STALL_TIMEOUT, extend_deadline)?;
-        if mqtt.finish_install() {
+    if mqtt.install_pending() {
+        if install_image(mqtt) {
             restart();
         }
+    } else {
+        // Clears an invalid command.
+        mqtt.finish_install();
     }
     Ok(())
+}
+
+/// Installs the pending image over a connection of its own, with a long
+/// keepalive. Returns whether the new image is ready to boot.
+fn install_image(mqtt: mqtt::Mqtt) -> bool {
+    drop(mqtt);
+    let connected = mqtt::Mqtt::connect_for_install()
+        .and_then(|mut mqtt| mqtt.wait_connected(MQTT_CONNECT_TIMEOUT).map(|_| mqtt));
+    // The readings are published, so the cycle succeeds. The retained command
+    // retries the install in the next cycle.
+    let mut mqtt = match connected {
+        Ok(mqtt) => mqtt,
+        Err(e) => {
+            error!("{e:#}");
+            return false;
+        }
+    };
+    mqtt.start_install(INSTALL_STALL_TIMEOUT);
+    // Each chunk moves the cycle timeout, so that a slow broker can finish
+    // the image.
+    if let Err(e) = mqtt.wait_install(INSTALL_STALL_TIMEOUT, extend_deadline) {
+        error!("{e:#}");
+    }
+    mqtt.finish_install()
 }
 
 /// Boots the new image.
@@ -462,7 +486,7 @@ fn run_continuous(
             extend_deadline();
             install::mark_valid();
             if mqtt.install_pending() {
-                install_alone(&mut mqtt, &scans, web);
+                install_alone(mqtt, &scans, web);
             }
             // Clears an invalid command.
             mqtt.finish_install();
@@ -477,7 +501,7 @@ fn run_continuous(
 /// Installs the pending image with the scan and the status page stopped, for
 /// their heap (README, Installing), and restarts.
 fn install_alone(
-    mqtt: &mut mqtt::Mqtt,
+    mqtt: mqtt::Mqtt,
     scans: &mpsc::Receiver<(Instant, anyhow::Result<ble::Scan>)>,
     web: Option<web::Web>,
 ) -> ! {
@@ -486,13 +510,7 @@ fn install_alone(
     STOP_SCANS.store(true, Ordering::Relaxed);
     // Until the scan thread has shut BLE down and ended.
     while scans.recv().is_ok() {}
-    mqtt.start_install(INSTALL_STALL_TIMEOUT);
-    // Each chunk moves the cycle timeout, so that a slow broker can finish
-    // the image.
-    if let Err(e) = mqtt.wait_install(INSTALL_STALL_TIMEOUT, extend_deadline) {
-        error!("{e:#}");
-    }
-    if mqtt.finish_install() {
+    if install_image(mqtt) {
         restart();
     }
     info!("Restarting to scan again");

@@ -4,6 +4,7 @@
 
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use anyhow::{bail, ensure, Context};
 use esp_idf_svc::sys::{self, esp};
@@ -19,6 +20,9 @@ pub struct Download {
     written: usize,
     /// The last progress logged, in tenths.
     logged: usize,
+    started: Instant,
+    /// The time spent in `esp_ota_write`, which erases and writes the flash.
+    writing: Duration,
 }
 
 impl Download {
@@ -56,6 +60,8 @@ impl Download {
             size,
             written: 0,
             logged: 0,
+            started: Instant::now(),
+            writing: Duration::ZERO,
         }))
     }
 
@@ -66,8 +72,10 @@ impl Download {
             "The image is longer than its {} bytes",
             self.size
         );
+        let start = Instant::now();
         esp!(unsafe { sys::esp_ota_write(self.handle, chunk.as_ptr().cast(), chunk.len()) })
             .context("Failed to write the image")?;
+        self.writing += start.elapsed();
         self.written += chunk.len();
         let tenths = self.written * 10 / self.size;
         if tenths > self.logged {
@@ -82,6 +90,11 @@ impl Download {
         if self.written != self.size {
             bail!("The image ended at {} of {} bytes", self.written, self.size);
         }
+        info!(
+            "Downloaded the image in {:.1} s, {:.1} s of it writing the flash",
+            self.started.elapsed().as_secs_f32(),
+            self.writing.as_secs_f32()
+        );
         let (handle, partition) = (self.handle, self.partition);
         // `esp_ota_end` frees the handle whether or not it succeeds.
         std::mem::forget(self);
