@@ -24,6 +24,10 @@ use crate::system;
 /// How long clearing an install's command and image may take.
 const MQTT_CLEAR_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Downloads of an image per install, so that a connection that keeps
+/// dropping doesn't block the cycles.
+const MAX_IMAGE_DOWNLOADS: u32 = 2;
+
 /// Events forwarded from the event-loop thread to [`Mqtt`].
 enum Event {
     Connected(Instant),
@@ -69,6 +73,18 @@ impl Mqtt {
     /// Call [`Mqtt::wait_connected`] before publishing. With `discovery`, it
     /// publishes the discovery configs on connect.
     pub fn connect(discovery: bool) -> anyhow::Result<Self> {
+        Self::connect_with(discovery, Duration::from_secs(15))
+    }
+
+    /// Creates the client for an install. esp-mqtt sends no ping while it
+    /// receives a message, and the broker drops a client that sends nothing
+    /// for 1.5 times the keepalive, so 300 s fits a full app partition at
+    /// 5 KB/s.
+    pub fn connect_for_install() -> anyhow::Result<Self> {
+        Self::connect_with(false, Duration::from_secs(300))
+    }
+
+    fn connect_with(discovery: bool, keep_alive: Duration) -> anyhow::Result<Self> {
         let scheme = if config::get().mqtt_tls {
             "mqtts"
         } else {
@@ -107,7 +123,7 @@ impl Mqtt {
             client_id: Some(config::get().mqtt_client_id.as_str()),
             username: config::get().mqtt_user.as_deref(),
             password: config::get().mqtt_password.as_deref(),
-            keep_alive_interval: Some(Duration::from_secs(15)),
+            keep_alive_interval: Some(keep_alive),
             // An image arrives in chunks of this size.
             buffer_size: 4096,
             out_buffer_size: 1024,
@@ -470,13 +486,22 @@ fn run_event_loop(
                 ..
             } if topic == install_topic => {
                 let command = ota::Command::parse(data);
+                let image = command
+                    .as_ref()
+                    .ok()
+                    .and_then(Option::as_ref)
+                    .map(|c| c.image.clone());
+                // A reconnect redelivers the command, and the image's earlier
+                // downloads still count.
+                let downloads = if image.is_some() && image == install.image {
+                    install.downloads
+                } else {
+                    0
+                };
                 install = Install {
-                    image: command
-                        .as_ref()
-                        .ok()
-                        .and_then(Option::as_ref)
-                        .map(|c| c.image.clone()),
+                    image,
                     download: None,
+                    downloads,
                 };
                 Event::Command(command)
             }
@@ -528,6 +553,8 @@ fn run_event_loop(
 struct Install {
     image: Option<String>,
     download: Option<Download>,
+    /// Downloads of `image` started on this connection.
+    downloads: u32,
 }
 
 impl Install {
@@ -557,6 +584,13 @@ impl Install {
             if data.is_empty() {
                 return None;
             }
+            if self.downloads == MAX_IMAGE_DOWNLOADS {
+                self.image = None;
+                return Some(Event::Installed(Err(format!(
+                    "The connection dropped during {MAX_IMAGE_DOWNLOADS} downloads of the image"
+                ))));
+            }
+            self.downloads += 1;
             match Download::start(size, data) {
                 Ok(None) => Err(anyhow::anyhow!("The board already runs this image")),
                 Ok(Some(download)) => {
