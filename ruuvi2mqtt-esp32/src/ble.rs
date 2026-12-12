@@ -50,6 +50,13 @@ struct State {
     stats: ScanStats,
 }
 
+/// Shuts the BLE stack down, which frees its heap.
+pub fn shutdown() {
+    if let Err(e) = BLEDevice::deinit() {
+        warn!("Failed to shut BLE down: {e}");
+    }
+}
+
 /// Runs one BLE scan and returns the decoded readings.
 ///
 /// Each MAC is reported at most once per scan. The last advertisement wins,

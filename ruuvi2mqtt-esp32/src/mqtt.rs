@@ -269,6 +269,15 @@ impl Mqtt {
         }
     }
 
+    /// Returns whether a valid install command is waiting, without
+    /// subscribing to its image.
+    pub fn install_pending(&mut self) -> bool {
+        while let Ok(event) = self.events.try_recv() {
+            self.handle(event);
+        }
+        self.command.is_some() && self.installed.is_none()
+    }
+
     /// Subscribes to the image of a pending install command, and returns
     /// whether there is one. Fails the install when no chunk of the image has
     /// arrived within `stall`. Call it once the firmware is marked valid: the
