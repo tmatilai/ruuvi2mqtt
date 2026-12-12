@@ -118,11 +118,11 @@ impl RuuviListener {
     async fn send_reading(
         &self,
         peripheral: &Peripheral,
-        Payload { format, values }: Payload,
+        Payload { bytes, values }: Payload,
         rssi: Option<i16>,
     ) -> Result<()> {
         log::trace!("BLE Peripheral: {peripheral:?}");
-        log::trace!("Ruuvi event: format {format:#04x}, {values:?}");
+        log::trace!("Ruuvi event: format {:#04x}, {values:?}", bytes[0]);
         let address = reading_address(&values, peripheral.address());
         let delay = publish_delay(rssi, random_jitter());
         log::debug!(
@@ -130,7 +130,7 @@ impl RuuviListener {
             rssi.map_or_else(|| "unknown".to_string(), |r| format!("{r} dBm")),
             delay.as_millis(),
         );
-        let data = SensorData::new(address, format, rssi, values);
+        let data = SensorData::new(address, &bytes, rssi, values);
         send_delayed(&self.tx, data, delay).await
     }
 
@@ -176,18 +176,17 @@ fn usb_description(hci: &str, [vendor, product]: [&str; 2], names: [&str; 2]) ->
     })
 }
 
-/// `SensorValues` doesn't tell the data format, so it's kept from the
-/// payload's first byte.
+/// Keeps the payload's bytes: `SensorValues` doesn't tell the data format,
+/// and decodes an Air's VOC and `NOx` wrong.
 struct Payload {
-    format: u8,
+    bytes: Vec<u8>,
     values: SensorValues,
 }
 
 fn parse_payload(manufacturer_data: HashMap<u16, Vec<u8>>) -> Option<Payload> {
-    manufacturer_data.into_iter().find_map(|(id, data)| {
-        let format = *data.first()?;
-        let values = SensorValues::from_manufacturer_specific_data(id, data).ok()?;
-        Some(Payload { format, values })
+    manufacturer_data.into_iter().find_map(|(id, bytes)| {
+        let values = SensorValues::from_manufacturer_specific_data(id, &bytes).ok()?;
+        Some(Payload { bytes, values })
     })
 }
 
@@ -235,7 +234,7 @@ mod tests {
         // Data format 3 has no MAC in the payload.
         let payload = [3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         let values = SensorValues::from_manufacturer_specific_data(0x0499, payload).unwrap();
-        SensorData::new(address, 3, None, values)
+        SensorData::new(address, &payload, None, values)
     }
 
     #[test]
@@ -245,7 +244,7 @@ mod tests {
             (0x004c, vec![0x02, 0x15]),
             (0x0499, vec![3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
         ]);
-        assert_eq!(parse_payload(data).map(|p| p.format), Some(3));
+        assert_eq!(parse_payload(data).map(|p| p.bytes[0]), Some(3));
     }
 
     fn ruuvi_properties(rssi: Option<i16>) -> PeripheralProperties {
