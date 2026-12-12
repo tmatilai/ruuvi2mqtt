@@ -320,12 +320,13 @@ and publishes two retained messages:
 
 The board subscribes to its install command. After a successful cycle, it
 subscribes to the image, writes it to its other app partition as it arrives,
-checks the signature, and restarts into the new image. A board in the continuous
-mode keeps scanning meanwhile, and restarts after the first successful cycle
-once the image is complete. A board in the deep-sleep mode installs on its next
-wake. After an install or a failure, the board clears both messages, so that it
-doesn't install the image again and the broker doesn't keep it. It skips an
-image that it already runs.
+checks the signature, and restarts into the new image. A board in the deep-sleep
+mode installs on its next wake. A board in the continuous mode first stops its
+status page, and BLE after the scan in progress, because the ESP32-C5 has too
+little heap for TLS while they run. It restarts after a failed install too, to
+scan again. After an install or a failure, the board clears both messages, so
+that it doesn't install the image again and the broker doesn't keep it. It skips
+an image that it already runs.
 
 The board's MQTT user needs read and write access to `<base_topic>/firmware/#`.
 Without write access, the board can't clear the messages and receives the image

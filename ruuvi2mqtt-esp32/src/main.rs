@@ -168,6 +168,9 @@ static STAYING_AWAKE: AtomicBool = AtomicBool::new(false);
 /// When the cycle timeout fires, in seconds since boot.
 static DEADLINE_SECS: AtomicU32 = AtomicU32::new(u32::MAX);
 
+/// Set to end the continuous mode's scan thread after its scan.
+static STOP_SCANS: AtomicBool = AtomicBool::new(false);
+
 /// Normal deep sleep between cycles.
 fn sleep_secs() -> u64 {
     config::get().ble_sleep_duration.unsigned_abs().into()
@@ -399,6 +402,10 @@ fn run_continuous(
             let start = Instant::now();
             let result = ble::scan(start);
             let failed = result.is_err();
+            if STOP_SCANS.load(Ordering::Relaxed) {
+                ble::shutdown();
+                return;
+            }
             if scan_tx.send((start, result)).is_err() {
                 return;
             }
@@ -415,7 +422,7 @@ fn run_continuous(
     let (_wifi, wifi_cache) = wifi::connect(peripherals.modem, sysloop.clone(), nvs)?;
     let _reconnect = wifi::keep_connected(&sysloop)?;
     // The board works without it.
-    let _web = web::start()
+    let web = web::start()
         .inspect_err(|e| warn!("Status page failed: {e:#}"))
         .ok();
     let mut mqtt = mqtt::Mqtt::connect(true)?;
@@ -454,17 +461,42 @@ fn run_continuous(
         } else {
             extend_deadline();
             install::mark_valid();
-            // The event loop writes the image while the scans go on.
-            mqtt.start_install(INSTALL_STALL_TIMEOUT);
-            if mqtt.finish_install() {
-                restart();
+            if mqtt.install_pending() {
+                install_alone(&mut mqtt, &scans, web);
             }
+            // Clears an invalid command.
+            mqtt.finish_install();
         }
         led::set_failed(failed);
         web::cycle_done(failed);
 
         number = number.wrapping_add(1);
     }
+}
+
+/// Installs the pending image with the scan and the status page stopped, for
+/// their heap (README, Installing), and restarts.
+fn install_alone(
+    mqtt: &mut mqtt::Mqtt,
+    scans: &mpsc::Receiver<(Instant, anyhow::Result<ble::Scan>)>,
+    web: Option<web::Web>,
+) -> ! {
+    info!("Stopping the scan and the status page for the install");
+    drop(web);
+    STOP_SCANS.store(true, Ordering::Relaxed);
+    // Until the scan thread has shut BLE down and ended.
+    while scans.recv().is_ok() {}
+    mqtt.start_install(INSTALL_STALL_TIMEOUT);
+    // Each chunk moves the cycle timeout, so that a slow broker can finish
+    // the image.
+    if let Err(e) = mqtt.wait_install(INSTALL_STALL_TIMEOUT, extend_deadline) {
+        error!("{e:#}");
+    }
+    if mqtt.finish_install() {
+        restart();
+    }
+    info!("Restarting to scan again");
+    unsafe { sys::esp_restart() }
 }
 
 /// A cycle's values for the diagnostics, besides the scan's.
