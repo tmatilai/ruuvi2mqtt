@@ -7,7 +7,7 @@ pub enum Gesture {
     Click,
     /// Toggles the LED between `on` and a dark mode.
     Hold,
-    /// Resets the LED to the compiled `LED_MODE`.
+    /// Resets the LED to the configured `LED_MODE`.
     Reset,
 }
 
