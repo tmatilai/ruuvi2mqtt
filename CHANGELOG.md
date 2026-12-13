@@ -2,6 +2,10 @@
 
 ### ruuvi2mqtt
 
+#### Features
+
+- Mark the Ruuvi Air support as stable.
+
 #### Fixes
 
 - Drop the device name from the tags' Home Assistant entity names. Since 2024.2, Home Assistant duplicates it, as in `sensor.ruuvi_outdoors_ruuvi_outdoors_temperature`.
