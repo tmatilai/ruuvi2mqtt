@@ -18,7 +18,7 @@ pub struct Diagnostics<'a> {
     /// The `publisher` in the readings.
     pub client_id: &'a str,
     pub chip: &'a str,
-    /// Cycles since a cold boot or a crash, this one included.
+    /// The cycle counter (README.md, Diagnostics).
     pub cycle: u32,
     /// Of those, the ones that failed.
     pub cycles_failed: u32,
@@ -84,6 +84,18 @@ pub enum CacheUse {
     Miss,
     /// The cached values failed, so a full scan.
     Stale,
+}
+
+/// Returns an FNV-1a check over an image's ELF SHA-256 and its counts.
+#[must_use]
+pub fn counts_check(image: &[u8; 32], counts: [u32; 4]) -> u32 {
+    image
+        .iter()
+        .copied()
+        .chain(counts.into_iter().flat_map(u32::to_le_bytes))
+        .fold(0x811c_9dc5, |hash, byte| {
+            (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+        })
 }
 
 #[cfg(test)]
@@ -183,5 +195,13 @@ mod tests {
         assert!(json.contains(r#""largest_free_block":72000,"battery":null,"#));
         assert!(json.contains(r#""tags":{},"#));
         assert!(json.ends_with(r#","error":"BLE scan thread panicked"}"#));
+    }
+
+    #[test]
+    fn counts_check_matches_only_the_same_image_and_counts() {
+        let check = counts_check(&[7; 32], [42, 1, 3, 1]);
+        assert_eq!(check, counts_check(&[7; 32], [42, 1, 3, 1]));
+        assert_ne!(check, counts_check(&[8; 32], [42, 1, 3, 1]));
+        assert_ne!(check, counts_check(&[7; 32], [42, 1, 4, 1]));
     }
 }

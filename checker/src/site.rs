@@ -452,7 +452,6 @@ impl Publisher {
         if self.cycle == Some(cycle.cycle) {
             return;
         }
-        // The counter restarts on a cold boot or a crash.
         if self.cycle.is_some_and(|last| cycle.cycle < last) {
             self.restarts += 1;
         }

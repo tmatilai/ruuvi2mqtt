@@ -42,6 +42,12 @@ pub fn chip() -> &'static str {
         .unwrap_or("unknown")
 }
 
+/// Returns the SHA-256 of the ELF file that the running image was made from.
+pub fn image_sha256() -> &'static [u8; 32] {
+    // SAFETY: the running app's descriptor is static.
+    unsafe { &(*sys::esp_app_get_description()).app_elf_sha256 }
+}
+
 /// The contents of the `config` partition.
 pub fn config_partition() -> anyhow::Result<Vec<u8>> {
     // SAFETY: only this function opens the partition, once at boot.
