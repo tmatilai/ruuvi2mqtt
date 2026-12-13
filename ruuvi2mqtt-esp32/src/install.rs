@@ -11,6 +11,8 @@ use esp_idf_svc::sys::{self, esp};
 use log::{info, warn};
 use ruuvi2mqtt_esp32::ota;
 
+use crate::system;
+
 /// An image being written to the inactive app partition. Dropping it before
 /// [`Download::finish`] aborts the update.
 pub struct Download {
@@ -30,9 +32,7 @@ impl Download {
     /// Returns `None` when the board already runs that image.
     pub fn start(size: usize, first: &[u8]) -> anyhow::Result<Option<Self>> {
         let sha = ota::elf_sha256(first).context("The image has no app descriptor")?;
-        // SAFETY: the running app's descriptor is static.
-        let running = unsafe { &(*sys::esp_app_get_description()).app_elf_sha256 };
-        if sha == *running {
+        if sha == *system::image_sha256() {
             return Ok(None);
         }
         let partition = unsafe { sys::esp_ota_get_next_update_partition(ptr::null()) };

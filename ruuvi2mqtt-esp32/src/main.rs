@@ -13,7 +13,7 @@ use esp_idf_svc::{
 };
 use log::{error, info, warn};
 use ruuvi2mqtt_esp32::config::{self, Chip, Config};
-use ruuvi2mqtt_esp32::diagnostics::{CacheUse, Diagnostics, Settings};
+use ruuvi2mqtt_esp32::diagnostics::{self, CacheUse, Diagnostics, Settings};
 use ruuvi2mqtt_esp32::mac::Mac;
 
 mod antenna;
@@ -46,12 +46,20 @@ fn main() {
 
     let reset_reason = unsafe { sys::esp_reset_reason() };
 
+    // Deep sleep and reboot() continue the counts, other resets start them
+    // over. So does another image: RTC memory keeps what it left there, in a
+    // layout of its own, which fails the check.
+    let continued = matches!(
+        reset_reason,
+        sys::esp_reset_reason_t_ESP_RST_DEEPSLEEP | sys::esp_reset_reason_t_ESP_RST_SW
+    ) && COUNTS_CHECK.load(Ordering::Relaxed) == counts_check();
+
     // The LED blinks while the previous cycle failed, until this one
     // succeeds. That way the deep-sleep mode shows a failure in the next
     // wake, as it sleeps right after it.
     let failed_before = match reset_reason {
         sys::esp_reset_reason_t_ESP_RST_DEEPSLEEP | sys::esp_reset_reason_t_ESP_RST_SW => {
-            LAST_CYCLE_FAILED.load(Ordering::Relaxed) == 1
+            continued && LAST_CYCLE_FAILED.load(Ordering::Relaxed) == 1
         }
         sys::esp_reset_reason_t_ESP_RST_PANIC
         | sys::esp_reset_reason_t_ESP_RST_INT_WDT
@@ -67,12 +75,7 @@ fn main() {
         warn!("LED failed: {e:#}");
     }
 
-    // Deep sleep and sleep()'s restart continue the counts, other resets start
-    // them over. Only this thread uses them, so a plain load and store will do.
-    let continued = matches!(
-        reset_reason,
-        sys::esp_reset_reason_t_ESP_RST_DEEPSLEEP | sys::esp_reset_reason_t_ESP_RST_SW
-    );
+    // Only this thread uses the counts, so a plain load and store will do.
     let cycle = if continued {
         CYCLE.load(Ordering::Relaxed).wrapping_add(1)
     } else {
@@ -142,14 +145,14 @@ fn main() {
     sleep(sleep_secs());
 }
 
-/// Cycles since a cold boot or a crash. Uninitialized RTC memory, which
-/// `esp_restart()` keeps, unlike `.rtc.data`. `main()` sets it every boot.
+/// The diagnostics' `cycle`. Uninitialized RTC memory, which `esp_restart()`
+/// keeps, unlike `.rtc.data`. `main()` sets it every boot.
 #[link_section = ".rtc_noinit.cycle"]
 static CYCLE: AtomicU32 = AtomicU32::new(0);
 
 /// 1 until a cycle succeeds. Uninitialized, as `CYCLE`, so `main()` reads
-/// it only after deep sleep or `sleep()`'s restart. The continuous mode
-/// restarts only after a failure, so it never clears it.
+/// it only after deep sleep or `reboot()`. The continuous mode restarts only
+/// after a failure, so it never clears it.
 #[link_section = ".rtc_noinit.last_cycle_failed"]
 static LAST_CYCLE_FAILED: AtomicU8 = AtomicU8::new(0);
 
@@ -161,6 +164,34 @@ static CYCLES_FAILED: AtomicU32 = AtomicU32::new(0);
 /// then leaves out. Uninitialized, as `CYCLE`.
 #[link_section = ".rtc_noinit.discovery_published"]
 static DISCOVERY_PUBLISHED: AtomicU8 = AtomicU8::new(0);
+
+/// The check over the counts above that `save_counts()` stored.
+/// Uninitialized, as `CYCLE`.
+#[link_section = ".rtc_noinit.counts_check"]
+static COUNTS_CHECK: AtomicU32 = AtomicU32::new(0);
+
+fn counts_check() -> u32 {
+    diagnostics::counts_check(
+        system::image_sha256(),
+        [
+            CYCLE.load(Ordering::Relaxed),
+            u32::from(LAST_CYCLE_FAILED.load(Ordering::Relaxed)),
+            CYCLES_FAILED.load(Ordering::Relaxed),
+            u32::from(DISCOVERY_PUBLISHED.load(Ordering::Relaxed)),
+        ],
+    )
+}
+
+/// Lets the next boot continue the counts.
+fn save_counts() {
+    COUNTS_CHECK.store(counts_check(), Ordering::Relaxed);
+}
+
+/// Restarts the board. The next boot continues the counts.
+fn reboot() -> ! {
+    save_counts();
+    unsafe { sys::esp_restart() }
+}
 
 /// Set while `sleep()` waits awake, so the cycle timeout doesn't fire.
 static STAYING_AWAKE: AtomicBool = AtomicBool::new(false);
@@ -227,10 +258,11 @@ fn sleep(secs: u64) -> ! {
             info!("USB host connected, staying awake for {secs}s");
         }
         thread::sleep(Duration::from_secs(secs));
-        unsafe { sys::esp_restart() }
+        reboot();
     }
     led::off();
     antenna::power_off();
+    save_counts();
     info!("Entering deep sleep for {secs}s");
     unsafe { sys::esp_deep_sleep(secs * 1_000_000) }
 }
@@ -282,7 +314,7 @@ fn start_cycle_timeout() -> anyhow::Result<()> {
                 }
                 if !recovered() {
                     info!("Restarting");
-                    unsafe { sys::esp_restart() }
+                    reboot();
                 }
             }
         })
@@ -399,7 +431,7 @@ fn install_image(mqtt: mqtt::Mqtt) -> bool {
 /// Boots the new image.
 fn restart() -> ! {
     info!("Restarting into the new image");
-    unsafe { sys::esp_restart() }
+    reboot()
 }
 
 /// Scans all the time, and publishes each scan's readings and diagnostics while
@@ -514,7 +546,7 @@ fn install_alone(
         restart();
     }
     info!("Restarting to scan again");
-    unsafe { sys::esp_restart() }
+    reboot()
 }
 
 /// A cycle's values for the diagnostics, besides the scan's.
