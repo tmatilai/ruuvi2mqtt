@@ -128,9 +128,9 @@ These can be set in the environment, in `.envrc` (with direnv), or in per-board
 configuration files (see below). [boards.md](boards.md) lists the settings of
 known boards.
 
-An empty `WIFI_SSID`, `WIFI_PASS`, `MQTT_SERVER`, `MQTT_USER` or `MQTT_PASSWORD`
-fails the build, as it is more likely a failed secret lookup than a choice. For
-the other variables, empty means the default.
+`make flash` and `make config` fail on an empty `WIFI_SSID`, `WIFI_PASS`,
+`MQTT_SERVER`, `MQTT_USER` or `MQTT_PASSWORD`, as it is more likely a failed
+secret lookup than a choice. For the other variables, empty means the default.
 
 #### LED
 
@@ -173,8 +173,8 @@ off in deep sleep, since it draws more than the chip does.
 
 Without `ANTENNA`, the firmware doesn't touch the switch. It then gets no power,
 and the XIAO hears little on Wi-Fi and BLE, so set `ANTENNA` on every XIAO.
-Other boards use those pins for other things, so the build fails if `ANTENNA` is
-set for any chip but the ESP32-C6.
+Other boards use those pins for other things, so `make flash` and `make config`
+fail if `ANTENNA` is set for any chip but the ESP32-C6.
 
 [xiao-c6]: https://wiki.seeedstudio.com/xiao_esp32c6_getting_started/
 
@@ -289,7 +289,7 @@ For the completion of the variables, such as `BOARD`, see
 
 `make ota BOARD=<name>` builds the firmware, signs it, and installs it on the
 board over MQTT. The board installs only an image signed with a key that signed
-the image it runs.
+the image it runs, so it trusts the key of its last `make flash`.
 
 ### The signing key
 
@@ -305,9 +305,6 @@ Set one of these:
 - `SIGNING_KEY`: the path of the key.
 - `SIGNING_KEY_CMD`: a command that prints the key, such as a password manager's
   CLI: `pass show esp32/signing-key`. The key goes through a pipe, not a file.
-
-`make flash` signs the image too, so a board trusts the key of its last
-`make flash`.
 
 ### Installing
 
@@ -332,6 +329,9 @@ Without write access, the board can't clear the messages and receives the image
 again at every connect. The password is in `target/<chip>/ota/mosquitto_pub`
 only while `make ota` runs.
 
+The app instances on the broker need ruuvi2mqtt 1.9.0 or newer. The image
+disconnects older ones.
+
 A board that takes no OTA updates, such as one that runs older firmware, never
 clears the messages. Clear them with `mosquitto_pub -r -n -t <topic>`.
 
@@ -339,16 +339,16 @@ clears the messages. Clear them with `mosquitto_pub -r -n -t <topic>`.
 
 `make ota BOARD=<name> REF=<ref>` installs CI's firmware of a pushed commit
 instead of building it. The checkout's git resolves `<ref>`, such as `HEAD`, a
-branch or a SHA, and GitHub resolves what the checkout doesn't know. It signs
-the image on the computer, so CI holds no key, and needs the GitHub CLI `gh`.
-For a pull request, CI builds the merge with its base branch, and the board
-reports that merge commit.
+branch or a SHA, and GitHub resolves what the checkout doesn't know. `make ota`
+signs the image on the computer, so CI holds no key. It needs the GitHub CLI,
+`gh`. For a pull request, CI builds the merge with its base branch, and the
+board reports that merge commit.
 
 ### Rollback
 
 The bootloader keeps a new image once the image has completed a successful
-cycle. A reset before that boots the previous image again, such as the cycle
-timeout's restart or the deep sleep after a failed cycle. So a broker that is
+cycle. A reset before that, such as the cycle timeout's restart or the deep
+sleep after a failed cycle, boots the previous image again. So a broker that is
 down at the first wake also reverts the update. The board then logs
 `The image in ota_<n> failed and was rolled back` at every boot until the next
 install. `make flash` writes ESP-IDF's bootloader, which does the rollback,
@@ -438,10 +438,11 @@ one that the continuous mode left.
 The board is a device in Home Assistant, with sensors from its
 [diagnostics](#diagnostics). In the continuous mode, its [status](#status) is a
 connectivity sensor, and the device links to the status page. In the deep-sleep
-mode, the sensors expire after three cycles without diagnostics. The Tags heard
-sensor counts the cycle's tags, with `tags` as its attributes. With `BATTERY`,
-the battery has sensors too. All the entities are diagnostic. Access point, Free
-heap and, with a battery level, Battery voltage are disabled by default.
+mode, the sensors expire after three cycles without diagnostics. The "Tags
+heard" sensor counts the cycle's tags, with `tags` as its attributes. With
+`BATTERY`, the battery has sensors too. All the entities are diagnostic. "Access
+point", "Free heap" and, with a battery level, "Battery voltage" are disabled by
+default.
 
 ## Diagnostics
 
@@ -493,7 +494,7 @@ missed tag can be traced to range or to the radio.
 | `cycle`                                                 | Cycles since a cold boot, a crash or a change of image, this one included. A gap means cycles without diagnostics                                                                                 |
 | `cycles_failed`                                         | Of those, the ones that failed                                                                                                                                                                    |
 | `uptime_s`                                              | Seconds since boot                                                                                                                                                                                |
-| `settings`                                              | The build-time settings that A/B tests compare: `BLE_SCAN_MODE`, `BLE_SCAN_DURATION` and `ANTENNA` (left out when unset)                                                                          |
+| `settings`                                              | The settings that A/B tests compare: `BLE_SCAN_MODE`, `BLE_SCAN_DURATION` and `ANTENNA` (left out when unset)                                                                                     |
 | `wifi_rssi`, `wifi_channel`, `wifi_bssid`               | The access point's signal (dBm), channel and BSSID, which roaming changes                                                                                                                         |
 | `wifi_cache`                                            | `hit`: connected with the cached channel and BSSID. `miss`: nothing cached. `stale`: the cached values failed, so the board scanned. In the continuous mode, from the first connection after boot |
 | `free_heap`, `min_free_heap`, `largest_free_block`      | Free heap now, its lowest since boot, and its largest free block, in bytes                                                                                                                        |

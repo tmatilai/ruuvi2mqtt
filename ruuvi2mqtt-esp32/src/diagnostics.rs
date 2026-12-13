@@ -62,7 +62,7 @@ impl Diagnostics<'_> {
     }
 }
 
-/// The build-time settings that the test bed compares.
+/// The settings that the test bed compares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Settings<'a> {
     /// `continuous` or `deep-sleep`.

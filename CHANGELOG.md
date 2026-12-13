@@ -8,38 +8,39 @@
 
 #### Fixes
 
-- Drop the device name from the tags' Home Assistant entity names. Since 2024.2, Home Assistant duplicates it, as in `sensor.ruuvi_outdoors_ruuvi_outdoors_temperature`.
-- Remove the Ruuvi Air's non-existing Illuminance sensor, which was always unknown.
-- Make the instance's Home Assistant entities diagnostic, disable Readings published by default, and remove Readings throttled.
 - Decode the Ruuvi Air's VOC and NOx indexes correctly.
+- Drop the device name, which Home Assistant already adds, from the tags' entity names.
+- Remove the Ruuvi Air's "Illuminance" sensor, which was always unknown.
+- Make the instance's Home Assistant entities diagnostic, and remove "Readings throttled".
 
 ### ruuvi2mqtt-esp32
 
 #### Breaking changes
 
-- Rename the Makefile's `DEVICE` variable to `BOARD`, and the board files' `devices/` directory to `boards/`.
-- Trust only the common CAs of ESP-IDF's certificate bundle, to fit two firmware images in 4 MB of flash. A broker whose certificate comes from a rarer public CA needs `MQTT_CA_FILE`.
-- Drop support for WPA3 OWE ("enhanced open") Wi-Fi networks, also to fit two firmware images in 4 MB of flash.
-- `make flash` signs the firmware image, so it needs `SIGNING_KEY` or `SIGNING_KEY_CMD` except on the original ESP32, and writes ESP-IDF's bootloader instead of espflash's.
+- `make flash` signs the image, so it needs `SIGNING_KEY` or `SIGNING_KEY_CMD`, except on the original ESP32.
+- Rename the Makefile's `DEVICE` variable to `BOARD`, and `devices/` to `boards/`.
+- Trust only the common CAs of ESP-IDF's certificate bundle. A broker with a rarer public CA needs `MQTT_CA_FILE`.
+- Drop support for WPA3 OWE ("enhanced open") Wi-Fi networks.
 
 #### Features
 
-- Add `BUTTON_GPIO` for a button that shows the board's status on the LED and switches the LED on and off.
+- Add OTA updates over MQTT with `make ota`, with signed images and rollback, except on the original ESP32. The app instances on the broker need 1.9.0.
+- Move the configuration to a flash partition of its own, and add `make config` to change it without rebuilding.
+- Publish the Ruuvi Air's PM1, PM4 and PM10, except on the original ESP32.
 - Add `BATTERY` to report the battery from a MAX17048 fuel gauge or an M5PM1 power chip.
-- Add `LED_POWER_GPIO` for boards that switch the LED's power.
-- Keep the configuration in a flash partition of its own instead of the firmware image, and add `make config` to change it without rebuilding the firmware.
-- Add OTA updates over MQTT with `make ota`: the board installs only images signed with the key that signed its firmware, and rolls back a new image that fails its first cycle. Not on the original ESP32.
-- Publish the Ruuvi Air's PM1, PM4 and PM10, from data format E1, on every chip but the original ESP32.
+- Add `BUTTON_GPIO` for a button that shows the board's status on the LED and switches the LED on and off.
+- Add `LED_POWER_GPIO` for LEDs with switched power.
+- Add `min_free_heap` and `largest_free_block` to the diagnostics.
 - Add Bash, fish and zsh completion for the Makefile variables.
 
 #### Fixes
 
-- Use both bands when `WIFI_BAND` is unset, instead of the band that the previous firmware set.
-- Fall back to a full Wi-Fi scan when the cached access point is silent, and give the scan 40 s on 5 GHz.
-- Rebuild ESP-IDF after a new `ESP_IDF_VERSION` or `sdkconfig.defaults*` file, instead of failing the next `make build` or leaving out the new settings.
-- Fix the ESP32-C5 running out of heap and restarting in the continuous mode.
-- Make the board's Home Assistant entities diagnostic, disable Access point and Free heap by default, and remove Cycle.
 - Decode the Ruuvi Air's VOC and NOx indexes correctly.
+- Fix the ESP32-C5 running out of heap and restarting in the continuous mode.
+- Use both Wi-Fi bands when `WIFI_BAND` is unset, instead of the previous firmware's band.
+- Fix the full Wi-Fi scan when the cached access point is silent, and on 5 GHz.
+- Make the board's Home Assistant entities diagnostic, and remove "Cycle".
+- Rebuild ESP-IDF after a change of `ESP_IDF_VERSION` or `sdkconfig.defaults*`.
 
 ## 1.8.0 / 2026-11-07
 

@@ -41,13 +41,13 @@ const STATUS_BLINK_EVERY_MS: u32 = 400;
 const FLASH_MS: u64 = 150;
 
 /// Returns `LED_MODE` with the button's choice: lit is `on`, dark is the
-/// compiled mode, or `errors` when that is `on`.
+/// configured mode, or `errors` when that is `on`.
 #[must_use]
-pub fn mode(compiled: &str, lit: Option<bool>) -> &str {
+pub fn mode(configured: &str, lit: Option<bool>) -> &str {
     match lit {
         Some(true) => "on",
-        Some(false) if compiled == "on" => "errors",
-        Some(false) | None => compiled,
+        Some(false) if configured == "on" => "errors",
+        Some(false) | None => configured,
     }
 }
 
@@ -213,9 +213,9 @@ mod tests {
 
     #[test]
     fn applies_the_choice() {
-        for compiled in ["on", "errors", "off"] {
-            assert_eq!(mode(compiled, None), compiled);
-            assert_eq!(mode(compiled, Some(true)), "on");
+        for configured in ["on", "errors", "off"] {
+            assert_eq!(mode(configured, None), configured);
+            assert_eq!(mode(configured, Some(true)), "on");
         }
         assert_eq!(mode("on", Some(false)), "errors");
         assert_eq!(mode("errors", Some(false)), "errors");
