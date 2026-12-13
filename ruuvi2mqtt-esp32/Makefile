@@ -302,6 +302,7 @@ config: config-file ## Write only the configuration, without building the firmwa
 
 .PHONY: ota
 ota: $(if $(REF),ci-image,image) ## Build, sign and install the firmware over MQTT on BOARD, or CI's firmware of REF
+	@mkdir -p $(OTA_DIR)
 	@# Not CONFIG_FILE, which holds what `make flash` or `make config` last wrote.
 	$(Q)$(HOST_CARGO) run --quiet $(HOST_TARGET) --bin ruuvi2mqtt-config -- $(CHIP) $(OTA_DIR)/config.bin --ota $(OTA_DIR)
 	@trap 'rm -f $(OTA_DIR)/mosquitto_pub' EXIT; set -e; \
