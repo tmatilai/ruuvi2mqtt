@@ -43,10 +43,13 @@ esp32-nimble = "=0.14.0"
 [build-dependencies]
 embuild = { version = "=0.33.7", features = ["espidf"] }
 
+# Components of the ESP Component Registry. Exact versions, so that a commit
+# always builds the same firmware: the component manager's lock files are not
+# committed. Renovate updates them (.github/renovate.json5).
+#
 # ESP-IDF 6.0 moved the MQTT client out of the core into a managed component.
-# Version 1.2 sends `MQTT_EVENT_KEEPALIVE`, on which esp-idf-svc 0.54 panics.
 [[package.metadata.esp-idf-sys.extra_components]]
-remote_component = { name = "espressif/mqtt", version = "~1.1.0" }
+remote_component = { name = "espressif/mqtt", version = "1.1.0" }
 # For the status page's <hostname>.local
 [[package.metadata.esp-idf-sys.extra_components]]
-remote_component = { name = "espressif/mdns", version = "1.*" }
+remote_component = { name = "espressif/mdns", version = "1.14.1" }
