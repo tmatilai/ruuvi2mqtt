@@ -21,9 +21,8 @@ CONFIG_ESP_TASK_WDT_EN=y
 CONFIG_ESP_TASK_WDT_TIMEOUT_S=15
 CONFIG_ESP_TASK_WDT_PANIC=y
 
-# Signed OTA updates (README.md, OTA updates), without secure boot, so no
-# eFuses are burned. `make image` signs the image, so the build doesn't need
-# the key.
+# Signed OTA updates, without secure boot, so no eFuses are burned.
+# `make image` signs the image, so the build doesn't need the key.
 CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y
 CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME=y
 CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=n

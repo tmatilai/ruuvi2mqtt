@@ -4,6 +4,8 @@ on:
   push:
     branches: ["main"]
   pull_request:
+  # `REF=` starts CI on a branch that has no pull request.
+  workflow_dispatch: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -219,7 +221,6 @@ jobs:
             "https://github.com/esp-rs/espflash/releases/download/v${version}/espflash-x86_64-unknown-linux-gnu.zip"
           unzip -o -d ~/.cargo/bin "$RUNNER_TEMP/espflash.zip" espflash
 
-      # The artifact's files: ruuvi2mqtt-esp32/README.md, CI's firmware.
       - name: Prepare firmware
         run: |
           cd ruuvi2mqtt-esp32
@@ -344,8 +345,8 @@ jobs:
         if: env.USE_CROSS == 'false'
         run: $CARGO test --verbose --target ${{ matrix.target }} --test cli_tests
 
-  # Builds the binaries as the Release workflow does: in release mode, and
-  # with `cross` also for x86_64.
+  # Builds the binaries that the releases ship: in release mode, and with
+  # `cross` also for x86_64.
   build:
     name: Build (${{ matrix.target }})
     permissions:

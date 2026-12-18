@@ -1,12 +1,10 @@
 name: Release
 
 # A published release tags its commit's Docker image, which CI pushed, and opens
-# the next dev cycle's pull request. A manual dispatch builds a debug image,
-# tagged `<branch>-debug` so that it never replaces `:main`.
+# the next dev cycle's pull request.
 on:
   release:
     types: [published]
-  workflow_dispatch: {}
 
 permissions: {}
 
@@ -15,7 +13,6 @@ concurrency: release
 jobs:
   check:
     name: Check the release
-    if: github.event_name == 'release'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -142,119 +139,3 @@ jobs:
             --title "Start the next dev cycle" \
             --body "Bump to $next-dev after releasing v$VERSION."
           gh pr merge --auto --squash "$branch"
-
-  build:
-    name: Build debug binaries
-    if: github.event_name == 'workflow_dispatch'
-    permissions:
-      contents: read
-      packages: read
-    strategy:
-      fail-fast: false
-      matrix:
-        target:
-          - aarch64-unknown-linux-gnu
-          - aarch64-unknown-linux-musl
-          - armv7-unknown-linux-gnueabihf
-          - armv7-unknown-linux-musleabihf
-          - x86_64-unknown-linux-gnu
-          - x86_64-unknown-linux-musl
-    env:
-      TARGET: ${{ matrix.target }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Setup | Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup | Rust
-        uses: dtolnay/rust-toolchain@d1031067263f94b142dd6c0ce24c5eb9d02d52a0
-        with:
-          toolchain: stable
-
-      - name: Setup | Cross
-        run: |
-          cargo install --locked --bins cross@0.2.5
-
-      - name: Setup | Log in to the Container registry
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build
-        run: |
-          cross build --verbose --target "$TARGET"
-
-      - name: Prepare artifact
-        run: |
-          mkdir -p "binaries/$TARGET"
-          cp "target/$TARGET/debug/ruuvi2mqtt" "binaries/$TARGET/"
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: binaries-${{ matrix.target }}
-          path: binaries
-          if-no-files-found: error
-          compression-level: 3
-
-  docker:
-    name: Build and push the debug image
-    needs: build
-    permissions:
-      contents: read
-      packages: write
-    env:
-      PLATFORMS: linux/amd64,linux/arm64,linux/arm/v7
-      IMAGE: ghcr.io/${{ github.repository }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Setup | Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup | Download artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: binaries-*-musl*
-          path: binaries
-          merge-multiple: true
-
-      - name: Setup | Prepare binaries
-        run: |
-          chmod 0755 binaries/*/ruuvi2mqtt
-          mkdir -p binaries/linux/amd64 binaries/linux/arm64 binaries/linux/arm/v7
-          ln -s ../../aarch64-unknown-linux-musl/ruuvi2mqtt binaries/linux/arm64/
-          ln -s ../../../armv7-unknown-linux-musleabihf/ruuvi2mqtt binaries/linux/arm/v7/
-          ln -s ../../x86_64-unknown-linux-musl/ruuvi2mqtt binaries/linux/amd64/
-
-      - name: Setup | Log in to the Container registry
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      # The Dockerfile runs no commands, so the build needs no QEMU.
-      - name: Setup | Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      - name: Extract metadata (tags, labels) for Docker
-        id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: ${{ env.IMAGE }}
-          tags: type=ref,event=branch,suffix=-debug
-
-      - name: Build and push Docker image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          platforms: ${{ env.PLATFORMS }}
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}

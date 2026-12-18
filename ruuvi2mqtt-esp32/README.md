@@ -257,9 +257,10 @@ wake.
 ```sh
 make flash               # build and flash the firmware and the configuration (the first build compiles ESP-IDF, so it is slow)
 make config              # write only the configuration
+make flash REF=main      # flash CI's firmware instead, see CI's firmware
 make flash monitor       # build, flash, and open the serial monitor
 make ota BOARD=kitchen   # build and install the firmware over MQTT, see OTA updates
-make ota BOARD=kitchen REF=main   # install CI's firmware of a branch or commit instead
+make ota BOARD=kitchen REF=pull/123   # install CI's firmware instead
 make image               # build and sign the image only
 make build               # build only
 make monitor             # open the interactive serial monitor
@@ -340,12 +341,20 @@ clears the messages. Clear them with `mosquitto_pub -r -n -t <topic>`.
 
 ### CI's firmware
 
-`make ota BOARD=<name> REF=<ref>` installs CI's firmware of a pushed commit
-instead of building it. The checkout's git resolves `<ref>`, such as `HEAD`, a
-branch or a SHA, and GitHub resolves what the checkout doesn't know. `make ota`
-signs the image on the computer, so CI holds no key. It needs the GitHub CLI,
-`gh`. For a pull request, CI builds the merge with its base branch, and the
-board reports that merge commit.
+`make ota BOARD=<name> REF=<ref>` and `make flash BOARD=<name> REF=<ref>` take
+CI's firmware of a pushed commit instead of building it, and sign it on the
+computer, so CI holds no key. They need the GitHub CLI, `gh`.
+
+`<ref>` is resolved by the checkout's git, such as `HEAD`, a branch, a tag or a
+SHA, and else by GitHub. `pull/<n>` names a pull request. CI builds its merge
+with the base branch, and the board reports that merge commit. A fork's pull
+request is refused, since its run builds the fork's code. If the commit has no
+CI run and is a pushed branch's head, `REF=` starts CI on the branch. A CI run
+that didn't succeed is refused too.
+
+`make flash REF=` also writes CI's bootloader and partition table, with the
+checkout's configuration of the board. It needs Rust, and esptool and espsecure
+from an ESP-IDF build or `pip install esptool`, but not the ESP toolchain.
 
 CI's `firmware-<chip>` artifact holds the unsigned image
 `firmware-unsigned.bin`, ESP-IDF's bootloader `bootloader.bin`, the partition
