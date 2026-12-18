@@ -22,7 +22,7 @@ strip = true
 
 [dependencies]
 anyhow = "=1.0.105"
-btleplug = "=0.13.5"
+btleplug = "=0.13.6"
 clap = { version = "=4.6.10", features = ["derive", "env", "wrap_help"] }
 derive_more = { version = "=2.1.1", features = ["debug"] }
 env_logger = "=0.11.13"
@@ -39,7 +39,7 @@ serde_norway = "=0.9.42"
 # Only for the hostname. The default gpu feature calls statx, which the glibc
 # in the cross images lacks.
 sysinfo = { version = "=0.40.5", default-features = false, features = ["system"] }
-tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "=1.54.2", features = ["macros", "rt-multi-thread"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 dbus = { version = "=0.9.12", optional = true }
