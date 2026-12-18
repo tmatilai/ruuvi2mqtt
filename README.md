@@ -29,7 +29,8 @@ MAC, such as data format 5. Other platforms that
 
 Prebuilt binaries are on the
 [releases page](https://github.com/tmatilai/ruuvi2mqtt/releases), and container
-images at `ghcr.io/tmatilai/ruuvi2mqtt`.
+images at `ghcr.io/tmatilai/ruuvi2mqtt`. The `main` tag is the image of the
+newest commit on `main` that passed CI's checks and tests, not a release.
 
 [ruuvi2mqtt.yaml.example](./ruuvi2mqtt.yaml.example) is an example configuration
 file. The app reads `ruuvi2mqtt.yaml` from the working directory, or the file

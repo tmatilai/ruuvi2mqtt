@@ -1,6 +1,16 @@
 ## _Not released yet_
 
+### ruuvi2mqtt
+
+#### Features
+
+- Publish the development image as `ghcr.io/tmatilai/ruuvi2mqtt:main`.
+
 ### ruuvi2mqtt-esp32
+
+#### Features
+
+- `make ota REF=` signs CI's image, so it needs no espflash.
 
 #### Fixes
 

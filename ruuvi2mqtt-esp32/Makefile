@@ -266,10 +266,8 @@ endif
 .PHONY: ci-image
 ci-image: signing-key
 	$(if $(shell command -v $(ESPSECURE) 2>/dev/null),,$(error espsecure not found: build the firmware once, which installs it with ESP-IDF, or install esptool))
-	@mkdir -p $(OTA_DIR)
-	$(Q)./ci-image.sh $(CHIP) '$(REF)' $(OTA_DIR)/firmware.elf
-	@echo 'Making the image...'
-	$(Q)espflash save-image --chip $(CHIP) $(OTA_DIR)/firmware.elf $(IMAGE).unsigned
+	@mkdir -p $(CARGO_TARGET_DIR)
+	$(Q)./ci-image.sh $(CHIP) '$(REF)' $(IMAGE).unsigned
 	@echo 'Signing the image...'
 	$(Q)$(SIGN)
 

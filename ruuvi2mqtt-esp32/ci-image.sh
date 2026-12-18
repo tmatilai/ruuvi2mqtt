@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Downloads the firmware that CI built for a commit, for `make ota REF=`
-# (README.md, OTA updates).
+# Downloads the unsigned image that CI made for a commit, for `make ota REF=`
+# (README.md, CI's firmware).
 #
 #   ci-image.sh <chip> <ref> <file>
 #
@@ -47,5 +47,7 @@ dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 gh run download "$run" --repo "$repo" --name "firmware-$chip" --dir "$dir" 2>/dev/null ||
   die "No $chip firmware in $url: CI builds it for esp32c5, esp32c6 and esp32s3, and keeps it for 30 days"
-mv "$dir/ruuvi2mqtt-esp32" "$file"
+[[ -f $dir/firmware-unsigned.bin ]] ||
+  die "No unsigned image in the $chip firmware of $url"
+mv "$dir/firmware-unsigned.bin" "$file"
 echo "CI's $chip firmware of ${sha:0:7} ($subject), from $url"
