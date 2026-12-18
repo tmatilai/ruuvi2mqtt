@@ -306,6 +306,9 @@ Set one of these:
 - `SIGNING_KEY_CMD`: a command that prints the key, such as a password manager's
   CLI: `pass show esp32/signing-key`. The key goes through a pipe, not a file.
 
+The releases' images, `ruuvi2mqtt-esp32-<chip>.bin`, are signed with the
+project's key. A board signed with another key rejects them.
+
 ### Installing
 
 `make ota` connects to the board's broker with the board's `MQTT_*` settings,

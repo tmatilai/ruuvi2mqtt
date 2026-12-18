@@ -5,12 +5,14 @@
 #### Features
 
 - Publish the development image as `ghcr.io/tmatilai/ruuvi2mqtt:main`.
+- Attest the release tarballs and Docker images, and make the releases immutable.
 
 ### ruuvi2mqtt-esp32
 
 #### Features
 
 - `make ota REF=` signs CI's image, so it needs no espflash.
+- Add signed firmware images to the releases.
 
 #### Fixes
 

@@ -90,7 +90,7 @@ checker's unit tests, the app's debug and release builds for six Linux targets,
 the checker's release build for x86_64, the Docker image, and release firmware
 builds for ESP32-C5, ESP32-C6 and ESP32-S3. For the Air simulator, only fmt, and
 clippy and the unit tests on the host. A run on `main` pushes the image as
-`:main`.
+`:main`, and on a release commit drafts the release (`script/release`).
 
 Not covered: no MQTT broker, no Bluetooth hardware, and no ESP32 runtime.
 Runtime behavior in `mqtt.rs`, `ruuvi/listener.rs`, `wifi.rs`, `ble.rs`, and

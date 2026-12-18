@@ -76,5 +76,5 @@ $(ARCHS): ## Build for the specified architecture
 	@printf '%s\n' PRETTIER_MODE= VERSION= PRETTIER_MODE=--check PRETTIER_MODE=--write
 
 .PHONY: release
-release: ## Prepare the release PR: make release VERSION=1.2.3
+release: ## Release main's head: make release [VERSION=1.2.3]
 	script/release $(VERSION)

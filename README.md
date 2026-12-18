@@ -62,6 +62,17 @@ The app exits with an error when it loses Bluetooth, such as when the adapter
 goes away or BlueZ restarts. Run it under something that restarts it, such as
 systemd with `Restart=on-failure` or Docker with `--restart`.
 
+### Verifying a release
+
+The release tarballs and images have build attestations, and the releases are
+immutable. Verify them with the GitHub CLI:
+
+```sh
+gh attestation verify x86_64-unknown-linux-gnu.tar.gz --repo tmatilai/ruuvi2mqtt
+gh attestation verify oci://ghcr.io/tmatilai/ruuvi2mqtt:v<version> --repo tmatilai/ruuvi2mqtt
+gh release verify v<version> --repo tmatilai/ruuvi2mqtt
+```
+
 ### Ruuvi Air
 
 Set `model: air` on the Air's device for the Air's Home Assistant sensors.
