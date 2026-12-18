@@ -1,5 +1,11 @@
 ## _Not released yet_
 
+### ruuvi2mqtt-esp32
+
+#### Fixes
+
+- Fix a crash right after the board connects to the broker.
+
 ## 1.9.0 / 2026-12-13
 
 ### ruuvi2mqtt
