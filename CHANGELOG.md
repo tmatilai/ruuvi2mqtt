@@ -4,7 +4,7 @@
 
 #### Fixes
 
-- Fix a crash right after the board connects to the broker.
+- Fix a crash right after the board connects to the broker, and pin the ESP-IDF components.
 
 ## 1.9.0 / 2026-12-13
 

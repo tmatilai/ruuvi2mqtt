@@ -101,6 +101,19 @@
       allowedVersions: '<6.1.1',
     },
     {
+      // The ESP-IDF components, each in its own PR.
+      matchDatasources: ['custom.esp-component'],
+      groupName: null,
+      addLabels: ['breaking-risk'],
+    },
+    {
+      // espressif/mqtt 1.2 sends MQTT_EVENT_KEEPALIVE, on which esp-idf-svc
+      // 0.54 panics. Remove this rule with the next esp-idf-svc release, which
+      // has esp-rs/esp-idf#650.
+      matchDepNames: ['espressif/mqtt'],
+      allowedVersions: '<1.2.0',
+    },
+    {
       // The pinned ESP32 nightly. Its own PR, so a broken nightly blocks
       // nothing else.
       matchManagers: ['rust-toolchain'],
@@ -118,7 +131,28 @@
     },
   ],
 
+  customDatasources: {
+    // The ESP Component Registry. Yanked versions are left out.
+    'esp-component': {
+      defaultRegistryUrlTemplate: 'https://components.espressif.com/api/components/{{packageName}}',
+      transformTemplates: [
+        '{"releases": [versions[yanked_at = null].{"version": version, "releaseTimestamp": created_at}], "sourceUrl": $replace($replace(versions[0].repository, "git://", "https://"), /\\.git$/, "")}',
+      ],
+    },
+  },
+
   customManagers: [
+    {
+      // The components in ruuvi2mqtt-esp32/Cargo.toml:
+      // remote_component = { name = "espressif/mqtt", version = "1.1.0" }
+      customType: 'regex',
+      managerFilePatterns: ['/^ruuvi2mqtt-esp32/Cargo\\.toml$/'],
+      matchStrings: [
+        'remote_component\\s*=\\s*\\{\\s*name\\s*=\\s*"(?<depName>[\\w.-]+/[\\w.-]+)"\\s*,\\s*version\\s*=\\s*"(?<currentValue>[^"]+)"\\s*\\}',
+      ],
+      datasourceTemplate: 'custom.esp-component',
+      versioningTemplate: 'semver',
+    },
     {
       // ESP_IDF_VERSION = "v6.1" in ruuvi2mqtt-esp32/.cargo/config.toml.
       // The first release of a minor has no patch part in its tag.
