@@ -1,5 +1,5 @@
-//! The MQTT topics and the install command of an OTA update (README.md, OTA
-//! updates), shared by the firmware and the host tool.
+//! The MQTT topics and the install command of an OTA update, shared by the
+//! firmware and the host tool.
 
 use serde::Deserialize;
 

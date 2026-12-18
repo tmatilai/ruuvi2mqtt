@@ -9,8 +9,7 @@
 # changes, minor for features, patch for fixes.
 #
 # Environment:
-#   RELEASE_SIGNING_KEY_CMD  Prints the firmware's release key
-#                            (ruuvi2mqtt-esp32/README.md, The signing key).
+#   RELEASE_SIGNING_KEY_CMD  Prints the firmware's release key.
 #   RELEASE_STATUSES         Commit statuses that main's head needs besides CI,
 #                            separated by spaces.
 #   ESPSECURE                Default: the newest ESP-IDF build's.

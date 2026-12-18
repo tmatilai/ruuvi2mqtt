@@ -201,11 +201,14 @@ build: esp-idf-sys-config ## Build the firmware (release)
 	$(Q)$(CARGO) build --release --target $(TARGET) --bin ruuvi2mqtt-esp32
 
 CONFIG_FILE = $(CARGO_TARGET_DIR)/config.bin
+CI_FIRMWARE = $(CARGO_TARGET_DIR)/ci-firmware
+# REF's partitions can differ from the checkout's.
+PARTITIONS_CSV = $(if $(REF),$(CI_FIRMWARE)/partitions.csv,partitions.csv)
 # $(call partition,<name>,<column>): 4 is the offset, 5 the size.
-partition = $(shell awk -F, '$$1 == "$(1)" { gsub(/ /, "", $$$(2)); print $$$(2) }' partitions.csv)
-CONFIG_OFFSET := $(call partition,config,4)
+partition = $(shell awk -F, '$$1 == "$(1)" { gsub(/ /, "", $$$(2)); print $$$(2) }' $(PARTITIONS_CSV))
+CONFIG_OFFSET = $(call partition,config,4)
 
-# --- Signed images (README.md, OTA updates) ----------------------------------
+# --- Signed images -----------------------------------------------------------
 # The newest ESP-IDF build: its bootloader, its sdkconfig.h, and the Python
 # environment that has espsecure and esptool. Cargo's build directory has
 # esp-idf-sys-<hash>/ in its older layout and esp-idf-sys/<hash>/ in its newer
@@ -216,18 +219,23 @@ IDF_BUILD = $(patsubst %/bootloader/bootloader.bin,%,$(shell ls -t \
   2>/dev/null | head -1))
 IDF_PYTHON = $(dir $(shell sed -n 's/^PYTHON:[A-Z]*=//p' $(IDF_BUILD)/CMakeCache.txt 2>/dev/null))
 IDF_PYTHON_MISSING = $(if $(IDF_PYTHON),,$(error No ESP-IDF build with a Python environment in $(CARGO_TARGET_DIR)/$(TARGET)/release/build))
+# $(call tool_missing,<tool>): fails unless the ESP-IDF build or the PATH has
+# the tool. CI's firmware needs no build.
+tool_missing = $(if $(shell command -v $(IDF_PYTHON)$(1) 2>/dev/null),,$(error $(1) not found: build the firmware once, which installs it with ESP-IDF, or install esptool))
 ESPSECURE = $(IDF_PYTHON)espsecure
 ESPTOOL = $(IDF_PYTHON)esptool $(if $(ESPFLASH_PORT),--port $(ESPFLASH_PORT)) $(if $(ESPFLASH_BAUD),--baud $(ESPFLASH_BAUD))
 ELF = $(CARGO_TARGET_DIR)/$(TARGET)/release/ruuvi2mqtt-esp32
 IMAGE = $(CARGO_TARGET_DIR)/firmware.bin
+BOOTLOADER = $(if $(REF),$(CI_FIRMWARE)/bootloader.bin,$(IDF_BUILD)/bootloader/bootloader.bin)
+SDKCONFIG_H = $(if $(REF),$(CI_FIRMWARE)/sdkconfig.h,$(IDF_BUILD)/config/sdkconfig.h)
 # $(call sdkconfig,<name>): the value of an option in the build's sdkconfig.h.
-sdkconfig = $(or $(shell sed -n 's/^\#define $(1) //p' $(IDF_BUILD)/config/sdkconfig.h),$(error No $(1) in $(IDF_BUILD)/config/sdkconfig.h))
-PARTITION_TABLE = $(CARGO_TARGET_DIR)/partitions.bin
+sdkconfig = $(or $(shell sed -n 's/^\#define $(1) //p' $(SDKCONFIG_H)),$(error No $(1) in $(SDKCONFIG_H)))
+PARTITION_TABLE = $(if $(REF),$(CI_FIRMWARE)/partitions.bin,$(CARGO_TARGET_DIR)/partitions.bin)
 OTADATA_BLANK = $(CARGO_TARGET_DIR)/otadata.bin
 OTA_DIR = $(CARGO_TARGET_DIR)/ota
 
-# Signs $(IMAGE).unsigned into $(IMAGE) (README.md, The signing key). The key
-# that SIGNING_KEY_CMD prints stays in a shell variable, not in a file.
+# Signs $(IMAGE).unsigned into $(IMAGE). The key that SIGNING_KEY_CMD prints
+# stays in a shell variable, not in a file.
 ifneq ($(SIGNING_KEY_CMD),)
 SIGN = key=$$($(SIGNING_KEY_CMD)) && [ -n "$$key" ] || \
 	  { echo 'SIGNING_KEY_CMD printed no key' >&2; exit 1; }; \
@@ -256,7 +264,7 @@ print-espsecure:
 .PHONY: image
 image: signing-key build ## Build and sign the firmware image, with SIGNING_KEY or SIGNING_KEY_CMD
 ifeq ($(CHIP),esp32)
-	@# No signed apps on the original ESP32 (README.md, OTA updates).
+	@# No signed apps on the original ESP32.
 	@echo 'Making the image...'
 	$(Q)espflash save-image --chip $(CHIP) $(ELF) $(IMAGE)
 else
@@ -267,12 +275,12 @@ else
 	$(Q)$(SIGN)
 endif
 
-# CI's firmware of REF, for `make ota REF=` (README.md, CI's firmware).
 .PHONY: ci-image
 ci-image: signing-key
-	$(if $(shell command -v $(ESPSECURE) 2>/dev/null),,$(error espsecure not found: build the firmware once, which installs it with ESP-IDF, or install esptool))
+	$(call tool_missing,espsecure)
 	@mkdir -p $(CARGO_TARGET_DIR)
-	$(Q)./ci-image.sh $(CHIP) '$(REF)' $(IMAGE).unsigned
+	$(Q)./ci-firmware.sh $(CHIP) '$(REF)' $(CI_FIRMWARE)
+	@cp $(CI_FIRMWARE)/firmware-unsigned.bin $(IMAGE).unsigned
 	@echo 'Signing the image...'
 	$(Q)$(SIGN)
 
@@ -283,16 +291,16 @@ config-file:
 	$(Q)$(HOST_CARGO) run --quiet $(HOST_TARGET) --bin ruuvi2mqtt-config -- $(CHIP) $(CONFIG_FILE)
 
 .PHONY: flash
-flash: image config-file ## Build, sign and flash the firmware and the configuration (`make flash monitor` to watch it)
-	$(Q)espflash partition-table --to-binary -o $(PARTITION_TABLE) partitions.csv
+flash: $(if $(REF),ci-image,image) config-file ## Build, sign and flash the firmware and the configuration, or CI's firmware of REF (`make flash monitor` to watch it)
+	$(if $(REF),,$(Q)espflash partition-table --to-binary -o $(PARTITION_TABLE) partitions.csv)
 	@head -c $$(($(call partition,otadata,5))) /dev/zero | LC_ALL=C tr '\0' '\377' >$(OTADATA_BLANK)
-	$(IDF_PYTHON_MISSING)
+	$(if $(REF),$(call tool_missing,esptool),$(IDF_PYTHON_MISSING))
 	@# ESP-IDF's bootloader, for the rollback. A blank otadata boots ota_0.
 	@# Its header has `CONFIG_ESPTOOLPY_FLASHSIZE`, 2 MB by default, too small
 	@# for the partitions, so `--flash-size detect` writes the board's size.
 	@echo 'Flashing the board...'
 	$(Q)$(ESPTOOL) --chip $(CHIP) write-flash --flash-size detect \
-	  $(call sdkconfig,CONFIG_BOOTLOADER_OFFSET_IN_FLASH) $(IDF_BUILD)/bootloader/bootloader.bin \
+	  $(call sdkconfig,CONFIG_BOOTLOADER_OFFSET_IN_FLASH) $(BOOTLOADER) \
 	  $(call sdkconfig,CONFIG_PARTITION_TABLE_OFFSET) $(PARTITION_TABLE) \
 	  $(call partition,otadata,4) $(OTADATA_BLANK) \
 	  $(CONFIG_OFFSET) $(CONFIG_FILE) \

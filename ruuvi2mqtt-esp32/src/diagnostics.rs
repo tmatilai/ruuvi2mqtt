@@ -18,7 +18,7 @@ pub struct Diagnostics<'a> {
     /// The `publisher` in the readings.
     pub client_id: &'a str,
     pub chip: &'a str,
-    /// The cycle counter (README.md, Diagnostics).
+    /// The cycle counter.
     pub cycle: u32,
     /// Of those, the ones that failed.
     pub cycles_failed: u32,

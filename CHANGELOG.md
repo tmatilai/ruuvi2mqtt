@@ -13,6 +13,7 @@
 
 - `make ota REF=` signs CI's image, so it needs no espflash.
 - Add signed firmware images to the releases.
+- Add `make flash REF=` to flash CI's firmware without the ESP toolchain.
 
 #### Fixes
 

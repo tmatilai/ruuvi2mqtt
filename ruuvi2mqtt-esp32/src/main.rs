@@ -531,7 +531,7 @@ fn run_continuous(
 }
 
 /// Installs the pending image with the scan and the status page stopped, for
-/// their heap (README, Installing), and restarts.
+/// their heap, and restarts.
 fn install_alone(
     mqtt: mqtt::Mqtt,
     scans: &mpsc::Receiver<(Instant, anyhow::Result<ble::Scan>)>,

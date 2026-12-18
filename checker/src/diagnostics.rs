@@ -22,7 +22,7 @@ pub struct Diagnostics {
     pub client_id: String,
     pub firmware: String,
     pub chip: String,
-    /// The board's cycle counter (`ruuvi2mqtt-esp32/README.md`, Diagnostics).
+    /// The board's cycle counter.
     pub cycle: u32,
     pub settings: String,
     /// The access point's signal, in dBm, if connected.
