@@ -176,8 +176,7 @@ fn usb_description(hci: &str, [vendor, product]: [&str; 2], names: [&str; 2]) ->
     })
 }
 
-/// Keeps the payload's bytes: `SensorValues` doesn't tell the data format,
-/// and decodes an Air's VOC and `NOx` wrong.
+/// Keeps the payload's bytes: `SensorValues` doesn't tell the data format.
 struct Payload {
     bytes: Vec<u8>,
     values: SensorValues,

@@ -1,12 +1,11 @@
 //! A reading's JSON, as the app publishes it, and an Air's format 6 versus E1.
 
 use ruuvi_sensor_protocol::{
-    BatteryPotential, Calibration, CarbonDioxide, Humidity, Luminosity, ParticulateMatter,
-    Pressure, SensorValues, Temperature, TransmitterPower,
+    BatteryPotential, Calibration, CarbonDioxide, Humidity, Luminosity, NitrogenOxides,
+    ParticulateMatter, Pressure, SensorValues, Temperature, TransmitterPower,
+    VolatileOrganicCompounds,
 };
 use serde::Serialize;
-
-use crate::air_index;
 
 /// JSON-serializable sensor reading.
 ///
@@ -49,16 +48,14 @@ struct SensorPayload<'a> {
     publisher: &'a str,
 }
 
-/// Builds the JSON payload from `data`, the manufacturer data that starts
-/// with the format byte, and the values `v` decoded from it. `publisher` is
-/// the MQTT client ID.
+/// Builds the JSON payload from `v`. `publisher` is the MQTT client ID.
 ///
 /// # Panics
 ///
 /// Never: the payload is plain data, which always serializes.
 #[allow(clippy::cast_precision_loss)] // sensor value ranges are well within f32 precision
 #[must_use]
-pub fn encode(data: &[u8], v: &SensorValues, publisher: &str) -> String {
+pub fn encode(v: &SensorValues, publisher: &str) -> String {
     let temperature = v.temperature_as_millicelsius().map(|t| t as f32 / 1000.0);
     let humidity = v.humidity_as_ppm().map(|h| h as f32 / 10_000.0);
     let pressure = v.pressure_as_pascals().map(|p| p as f32 / 100.0);
@@ -80,7 +77,6 @@ pub fn encode(data: &[u8], v: &SensorValues, publisher: &str) -> String {
     let micrograms = |ng: u32| ng as f32 / 1000.0;
     let pm2_5 = v.pm2_5_as_nanograms_per_cubic_meter().map(micrograms);
     let co2 = v.carbon_dioxide_as_ppm();
-    let (voc, nox) = air_index::decode(data);
 
     let payload = SensorPayload {
         temperature,
@@ -94,8 +90,8 @@ pub fn encode(data: &[u8], v: &SensorValues, publisher: &str) -> String {
         pm2_5,
         pm4: v.pm4_0_as_nanograms_per_cubic_meter().map(micrograms),
         pm10: v.pm10_0_as_nanograms_per_cubic_meter().map(micrograms),
-        voc,
-        nox,
+        voc: v.voc_index(),
+        nox: v.nox_index(),
         luminosity: v.luminosity_as_millilux().map(|mlx| mlx as f32 / 1000.0),
         iaqs: pm2_5.zip(co2).map(|(pm2_5, co2)| iaqs(pm2_5, co2)),
         calibrating: v.calibration_in_progress(),
@@ -106,9 +102,9 @@ pub fn encode(data: &[u8], v: &SensorValues, publisher: &str) -> String {
 }
 
 /// Data format 6, an Air's legacy advertisement.
-pub(crate) const FORMAT_6: u8 = 6;
+const FORMAT_6: u8 = 6;
 /// Data format E1, an Air's extended advertisement.
-pub(crate) const FORMAT_E1: u8 = 0xE1;
+const FORMAT_E1: u8 = 0xE1;
 
 /// Whether a reading in data format `format` replaces one in `previous`
 /// from the same device. An Air sends formats 6 and E1. Only E1 has PM1,
@@ -154,7 +150,7 @@ mod tests {
 
     fn encode_raw(data: &[u8]) -> String {
         let values = SensorValues::from_manufacturer_specific_data(0x0499, data).unwrap();
-        encode(data, &values, "esp32-test")
+        encode(&values, "esp32-test")
     }
 
     // Test vectors from the Ruuvi data format 5 specification.
@@ -203,6 +199,42 @@ mod tests {
             encode_raw(&data),
             r#"{"temperature":29.5,"humidity":55.3,"pressure":1011.02,"co2":201,"pm2_5":11.2,"voc":10,"nox":2,"luminosity":13026.67,"iaqs":81,"calibrating":false,"publisher":"esp32-test"}"#
         );
+    }
+
+    /// Returns a zeroed `format` payload with the given VOC byte, `NOx` byte
+    /// and flags.
+    fn air_payload(format: u8, voc: u8, nox: u8, flags: u8) -> Vec<u8> {
+        let (len, offsets) = match format {
+            FORMAT_E1 => (40, [17, 18, 28]),
+            _ => (20, [11, 12, 16]),
+        };
+        let mut payload = vec![0; len];
+        payload[0] = format;
+        for (offset, byte) in offsets.into_iter().zip([voc, nox, flags]) {
+            payload[offset] = byte;
+        }
+        payload
+    }
+
+    #[test]
+    fn air_indexes_take_bit_0_from_the_flags() {
+        for (format, voc, nox, flags, expected) in [
+            (FORMAT_E1, 0x32, 0x00, 0xFD, (Some(101), Some(1))),
+            (FORMAT_6, 0x32, 0x00, 0xD5, (Some(101), Some(1))),
+            (FORMAT_E1, 0x23, 0x00, 0xB8, (Some(70), Some(1))),
+            (FORMAT_E1, 0xFA, 0xFA, 0x00, (Some(500), Some(500))),
+            (FORMAT_E1, 0xFF, 0xFF, 0xC0, (None, None)),
+            (FORMAT_6, 0xFF, 0x00, 0x40, (None, Some(0))),
+        ] {
+            let json: serde_json::Value =
+                serde_json::from_str(&encode_raw(&air_payload(format, voc, nox, flags))).unwrap();
+            let index = |name| json.get(name).and_then(serde_json::Value::as_u64);
+            assert_eq!(
+                (index("voc"), index("nox")),
+                expected,
+                "{format:#x} {flags:#x}"
+            );
+        }
     }
 
     #[test]

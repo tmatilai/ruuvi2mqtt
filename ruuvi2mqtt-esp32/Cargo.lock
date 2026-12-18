@@ -1164,9 +1164,9 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "ruuvi-sensor-protocol"
-version = "0.7.0"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "52d03a6889989c8d2d19549f98bf2739862b5a5eaed7d0d47b2c800682e93503"
+checksum = "a9da5e0bf6fd829e973e71dfcc4715fcb5325c14f79b09108fbff66bf0455071"
 dependencies = [
  "serde_json",
 ]

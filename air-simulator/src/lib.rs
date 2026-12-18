@@ -439,6 +439,13 @@ mod tests {
                 ..spec_reading()
             };
             assert_eq!(index_bytes(&reading), [bytes; 2], "{voc} {nox}");
+            for values in [
+                decode(&legacy_adv_data(&reading, &MAC)),
+                decode(&extended_adv_data(&reading, &MAC)),
+            ] {
+                assert_eq!(values.voc_index(), Some(voc));
+                assert_eq!(values.nox_index(), Some(nox));
+            }
         }
     }
 
@@ -459,13 +466,8 @@ mod tests {
         assert_eq!(e1.pm4_0_as_nanograms_per_cubic_meter(), Some(11_500));
         assert_eq!(e1.pm10_0_as_nanograms_per_cubic_meter(), Some(11_600));
         assert_eq!(e1.carbon_dioxide_as_ppm(), Some(886));
-        // TODO(lautat/ruuvi-sensor-protocol-rs#3): Expect VOC 160 and NOx 10, and
-        // drop the README's exception for them, once a release has the fix.
-        assert_eq!(
-            (e1.voc_index(), e1.nox_index()),
-            (Some(80), Some(5)),
-            "ruuvi-sensor-protocol decodes VOC and NOx correctly now: see the TODO here",
-        );
+        assert_eq!(e1.voc_index(), Some(160));
+        assert_eq!(e1.nox_index(), Some(10));
         assert_eq!(e1.luminosity_as_millilux(), Some(79_400));
         assert_eq!(e1.measurement_sequence_number(), Some(0x23_4567));
         assert_eq!(e1.mac_address(), Some(MAC));
