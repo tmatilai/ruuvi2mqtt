@@ -248,6 +248,11 @@ ifneq ($(and $(SIGNING_KEY),$(SIGNING_KEY_CMD)),)
 endif
 endif
 
+# For script/release.
+.PHONY: print-espsecure
+print-espsecure:
+	@echo '$(ESPSECURE)'
+
 .PHONY: image
 image: signing-key build ## Build and sign the firmware image, with SIGNING_KEY or SIGNING_KEY_CMD
 ifeq ($(CHIP),esp32)

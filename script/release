@@ -1,43 +1,228 @@
 #!/usr/bin/env bash
-# Prepare a release: set the version everywhere, test, commit and open the PR.
-# Usage: script/release <version>
+# Releases main's head: commits the version, waits for the merge and CI's run,
+# signs CI's firmware into the run's draft release, and publishes it. A rerun
+# continues from GitHub's state: the pull request, the run and the draft.
+#
+#   script/release [<version>]
+#
+# The version defaults to the changelog's: major for the app's breaking
+# changes, minor for features, patch for fixes.
+#
+# Environment:
+#   RELEASE_SIGNING_KEY_CMD  Prints the firmware's release key
+#                            (ruuvi2mqtt-esp32/README.md, The signing key).
+#   RELEASE_STATUSES         Commit statuses that main's head needs besides CI,
+#                            separated by spaces.
+#   ESPSECURE                Default: the newest ESP-IDF build's.
 
 set -eu -o pipefail
 
 cd "$(dirname "$0")/.."
 
-version="${1:-}"
-if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    echo "usage: script/release <version>" >&2
+die() {
+    echo "release: $*" >&2
     exit 1
+}
+
+toml_version() {
+    awk -F'"' '/^version = / { print $2; exit }'
+}
+
+# The newest CI run of <sha> pushed to main.
+ci_run() { # <sha>
+    gh api "repos/$repo/actions/workflows/ci.yml/runs?head_sha=$1&event=push" \
+        --jq '.workflow_runs | sort_by(.created_at) | last | .id // empty'
+}
+
+check_head() { # <sha>
+    local run conclusion context state
+    run=$(ci_run "$1")
+    [[ -n $run ]] || die "CI hasn't run on main's head ${1:0:7}"
+    conclusion=$(gh api "repos/$repo/actions/runs/$run" --jq '.conclusion // .status')
+    [[ $conclusion == success ]] ||
+        die "CI's run of main's head is $conclusion: https://github.com/$repo/actions/runs/$run"
+    for context in ${RELEASE_STATUSES:-}; do
+        state=$(gh api "repos/$repo/commits/$1/status" \
+            --jq ".statuses[] | select(.context == \"$context\") | .state")
+        [[ $state == success ]] ||
+            die "main's head has ${state:-no} $context status. RELEASE_STATUSES= skips it."
+    done
+}
+
+changelog_version() {
+    local released changes major minor patch
+    released=$(awk '/^## [0-9]+\.[0-9]+\.[0-9]+ \// { print $2; exit }' CHANGELOG.md)
+    # "<crate> <kind>" for each kind of change that has an entry.
+    changes=$(awk '
+        /^## / { n++ }
+        n != 1 { next }
+        /^### / { crate = $2 }
+        /^#### / { kind = $2 }
+        /^- / { print crate, kind }
+    ' CHANGELOG.md | sort -u)
+    IFS=. read -r major minor patch <<< "$released"
+    if grep -qx 'ruuvi2mqtt Breaking' <<< "$changes"; then
+        echo "$((major + 1)).0.0"
+    elif grep -qx 'ruuvi2mqtt-esp32 Breaking' <<< "$changes"; then
+        die "the firmware has breaking changes: set VERSION=$major.$((minor + 1)).0 or VERSION=$((major + 1)).0.0"
+    elif grep -q ' Features$' <<< "$changes"; then
+        echo "$major.$((minor + 1)).0"
+    elif grep -q ' Fixes$' <<< "$changes"; then
+        echo "$major.$minor.$((patch + 1))"
+    else
+        die "the changelog has no unreleased changes"
+    fi
+}
+
+prepare() {
+    git checkout -b "release-$version"
+    script/set-version "$version"
+    sed "s|\(ghcr\.io/tmatilai/ruuvi2mqtt:v\)[0-9][0-9.]*|\1$version|" README.md > README.new &&
+        mv README.new README.md
+    awk -v heading="## $version / $(date +%Y-%m-%d)" '
+        !done && /^## / { print heading; done = 1; next }
+        { print }
+    ' CHANGELOG.md > CHANGELOG.new && mv CHANGELOG.new CHANGELOG.md
+    script/check-version
+
+    git commit -am "Release v$version"
+    git push --quiet origin "release-$version"
+    gh pr create --fill --base main --head "release-$version"
+    gh pr merge --auto --squash "release-$version"
+}
+
+# Prints the merge commit, once merged.
+wait_for_merge() { # <number>
+    local url="https://github.com/$repo/pull/$1" state oid failed
+    echo "Waiting for $url to merge" >&2
+    while :; do
+        read -r state oid failed < <(gh pr view "$1" --repo "$repo" \
+            --json state,mergeCommit,statusCheckRollup --jq '
+                .state + " " + (.mergeCommit.oid // "-") + " " +
+                ([.statusCheckRollup[] | select(.conclusion == "FAILURE" or
+                    .conclusion == "CANCELLED" or .conclusion == "TIMED_OUT")]
+                 | length | tostring)')
+        case $state in
+        MERGED)
+            echo "$oid"
+            return
+            ;;
+        CLOSED) die "$url is closed" ;;
+        esac
+        [[ $failed == 0 ]] || die "$url failed its checks: fix them and run make release again"
+        sleep 30
+    done
+}
+
+# Writes the signed images and the manifest to <dir>.
+sign_firmware() { # <run> <dir>
+    local run=$1 dir=$2 chip image size sha256
+    printf '%s\n' "$key" |
+        "$espsecure" extract-public-key --version 2 --keyfile /dev/stdin "$dir/release-key.pub" >/dev/null
+    jq -n --arg version "$version" --arg release "https://github.com/$repo/releases/tag/v$version" \
+        '{version: $version, release: $release, images: {}}' > "$dir/esp32-manifest.json"
+    for chip in $(gh api "repos/$repo/actions/runs/$run/artifacts" \
+        --jq '.artifacts[].name | select(startswith("firmware-")) | ltrimstr("firmware-")'); do
+        gh run download "$run" --repo "$repo" --name "firmware-$chip" --dir "$dir/$chip"
+        image=ruuvi2mqtt-esp32-$chip.bin
+        printf '%s\n' "$key" | "$espsecure" sign-data --version 2 --keyfile /dev/stdin \
+            --output "$dir/$image" "$dir/$chip/firmware-unsigned.bin" >/dev/null
+        "$espsecure" verify-signature --version 2 --keyfile "$dir/release-key.pub" "$dir/$image" >/dev/null
+        size=$(wc -c < "$dir/$image" | tr -d ' ')
+        sha256=$(shasum -a 256 "$dir/$image" | cut -d' ' -f1)
+        jq --arg chip "$chip" --arg name "$image" --argjson size "$size" --arg sha256 "$sha256" \
+            '.images[$chip] = {name: $name, size: $size, sha256: $sha256}' \
+            "$dir/esp32-manifest.json" > "$dir/manifest.new" && mv "$dir/manifest.new" "$dir/esp32-manifest.json"
+        echo "Signed $image"
+    done
+    [[ -n ${image:-} ]] || die "no firmware in https://github.com/$repo/actions/runs/$run"
+}
+
+[[ $# -le 1 ]] || die "usage: script/release [<version>]"
+command -v gh >/dev/null || die "gh not found"
+command -v jq >/dev/null || die "jq not found"
+[[ -n ${RELEASE_SIGNING_KEY_CMD:-} ]] ||
+    die "RELEASE_SIGNING_KEY_CMD is required: a command that prints the firmware's release key"
+espsecure=${ESPSECURE:-$(make -s --no-print-directory -C ruuvi2mqtt-esp32 print-espsecure BOARD=)}
+command -v "$espsecure" >/dev/null ||
+    die "espsecure not found: build the firmware once, which installs it with ESP-IDF, or set ESPSECURE"
+repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
+
+# An earlier run stopped after the merge, or before it.
+git fetch --quiet origin main
+version=$(git show origin/main:Cargo.toml | toml_version)
+pr=
+commit=
+if [[ $version != *-dev ]]; then
+    gh api "repos/$repo/git/ref/tags/v$version" --silent 2>/dev/null &&
+        die "v$version is out: merge the next dev cycle's pull request"
+    commit=$(git rev-parse origin/main)
+    echo "Continuing v$version, at main's head ${commit:0:7}"
+else
+    read -r pr branch < <(gh pr list --repo "$repo" --state open --json number,headRefName \
+        --jq '.[] | select(.headRefName | startswith("release-")) | "\(.number) \(.headRefName)"') || true
+    if [[ -n $pr ]]; then
+        version=${branch#release-}
+        echo "Continuing v$version, at https://github.com/$repo/pull/$pr"
+    else
+        [[ $(git branch --show-current) == main ]] || die "not on main"
+        [[ $(git rev-parse HEAD) == "$(git rev-parse origin/main)" ]] ||
+            die "the checkout's main isn't origin's: pull or push it"
+        # Changelog edits made right before the release go in its commit.
+        [[ -z $(git status --porcelain -- ':!CHANGELOG.md') ]] ||
+            die "the working tree has changes outside CHANGELOG.md"
+        check_head "$(git rev-parse HEAD)"
+        if [[ -n ${1:-} ]]; then
+            version=$1
+        else
+            version=$(changelog_version)
+        fi
+    fi
+fi
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "invalid version: $version"
+[[ -z ${1:-} || $1 == "$version" ]] || die "v$version is under way, not v$1"
+
+# Read at the start, so that a password manager prompts only then. The key
+# stays in memory, never in a file.
+key=$(bash -c "$RELEASE_SIGNING_KEY_CMD")
+[[ -n $key ]] || die "RELEASE_SIGNING_KEY_CMD printed no key"
+
+# Keeps the laptop awake through the 10–15 minutes of waits.
+if command -v caffeinate >/dev/null; then
+    caffeinate -i -w $$ &
 fi
 
-if [[ "$(git branch --show-current)" != 'main' ]]; then
-    echo "release: not on main" >&2
-    exit 1
+if [[ -z $commit && -z $pr ]]; then
+    prepare
+    pr=$(gh pr view "release-$version" --repo "$repo" --json number --jq .number)
 fi
-# The changelog entry is usually polished right before the release, so let
-# those edits ride along in the release commit
-if [[ -n "$(git status --porcelain -- ':!CHANGELOG.md')" ]]; then
-    echo "release: working tree has changes outside CHANGELOG.md" >&2
-    exit 1
+if [[ -z $commit ]]; then
+    commit=$(wait_for_merge "$pr")
+    git checkout --quiet main
 fi
 
-git checkout -b "release-$version"
+echo "Waiting for CI's run of ${commit:0:7}"
+for _ in $(seq 60); do
+    run=$(ci_run "$commit")
+    [[ -z $run ]] || break
+    sleep 10
+done
+[[ -n $run ]] || die "CI didn't start on ${commit:0:7}"
+url=https://github.com/$repo/actions/runs/$run
+echo "CI's run: $url"
+gh run watch "$run" --repo "$repo" --interval 30 --exit-status >/dev/null ||
+    die "CI failed: $url. Fix main and run make release again."
 
-script/set-version "$version"
+target=$(gh api "repos/$repo/releases" \
+    --jq ".[] | select(.draft and .tag_name == \"v$version\") | .target_commitish")
+[[ $target == "$commit" ]] || die "no draft of v$version at ${commit:0:7} from $url"
 
-sed "s|\(ghcr\.io/tmatilai/ruuvi2mqtt:v\)[0-9][0-9.]*|\1$version|" README.md > README.new &&
-    mv README.new README.md
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+sign_firmware "$run" "$dir"
+unset key
 
-awk -v heading="## $version / $(date +%Y-%m-%d)" '
-    !done && /^## / { print heading; done = 1; next }
-    { print }
-' CHANGELOG.md > CHANGELOG.new && mv CHANGELOG.new CHANGELOG.md
-
-script/check-version
-make test
-make -C ruuvi2mqtt-esp32 test
-
-git commit -am "Release v$version"
-gh pr create --fill
+gh release upload "v$version" --repo "$repo" --clobber "$dir"/*.bin "$dir/esp32-manifest.json"
+gh release edit "v$version" --repo "$repo" --draft=false --latest >/dev/null
+echo "Published https://github.com/$repo/releases/tag/v$version"
+echo "The Release workflow tags the Docker image and opens the next dev cycle's pull request."
