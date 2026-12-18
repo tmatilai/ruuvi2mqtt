@@ -15,10 +15,10 @@ jobs:
       packages: write
 
     steps:
-      - name: Delete old untagged container versions
-        uses: actions/delete-package-versions@e5bc658cc4c965c472efe991f8beea3981499c55 # v5.0.0
+      # GHCR lists a multi-arch image's platform manifests and attestations as
+      # untagged versions. This action keeps the ones that a kept image uses.
+      - name: Delete old untagged images
+        uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
         with:
-          package-name: ${{ github.event.repository.name }}
-          package-type: container
-          min-versions-to-keep: 10
-          delete-only-untagged-versions: true
+          package: ${{ github.event.repository.name }}
+          keep-n-untagged: 10

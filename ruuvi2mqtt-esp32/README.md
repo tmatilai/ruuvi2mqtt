@@ -344,6 +344,11 @@ signs the image on the computer, so CI holds no key. It needs the GitHub CLI,
 `gh`. For a pull request, CI builds the merge with its base branch, and the
 board reports that merge commit.
 
+CI's `firmware-<chip>` artifact holds the unsigned image
+`firmware-unsigned.bin`, ESP-IDF's bootloader `bootloader.bin`, the partition
+table `partitions.bin` and its source `partitions.csv`, the ELF, and the build's
+`sdkconfig.h`, which has the offsets of the bootloader and the partition table.
+
 ### Rollback
 
 The bootloader keeps a new image once the image has completed a successful
