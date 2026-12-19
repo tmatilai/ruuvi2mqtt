@@ -12,7 +12,7 @@
 #### Features
 
 - `make ota REF=` signs the CI run's image, so it needs no espflash.
-- Add signed firmware images to the releases.
+- Add each chip's signed image, bootloader and partition table to the releases.
 - Add `make flash REF=` to flash a CI run's firmware without the ESP toolchain.
 
 #### Fixes

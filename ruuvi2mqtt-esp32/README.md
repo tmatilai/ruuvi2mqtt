@@ -359,9 +359,26 @@ toolchain.
 
 The `firmware-<chip>` artifact holds the unsigned image `firmware-unsigned.bin`,
 ESP-IDF's bootloader `bootloader.bin`, the partition table `partitions.bin` and
-its source `partitions.csv`, the ELF, and the build's `sdkconfig.h`, which has
-the offsets of the bootloader and the partition table. GitHub deletes it after
-30 days.
+its source `partitions.csv`, the ELF, the build's `sdkconfig.h`, and
+`flash.json`, which has the offsets and sizes that the
+[releases' manifest](#the-releases-firmware) lists. GitHub deletes it after 30
+days.
+
+### The releases' firmware
+
+Each release from 1.10.0 has, per chip:
+
+- `ruuvi2mqtt-esp32-<chip>.bin`: the image, signed with the project's key.
+- `ruuvi2mqtt-esp32-<chip>-bootloader.bin`: ESP-IDF's bootloader.
+- `ruuvi2mqtt-esp32-<chip>-partitions.bin`: the partition table.
+
+`esp32-manifest.json` lists the version and, per chip, each file's name, size
+and SHA-256, the offsets of the bootloader and the partition table, and each
+partition's offset and size, in bytes.
+
+To flash a board, write the bootloader and the partition table at their offsets
+and the image to `ota_0`, and erase `otadata`, so that the board boots `ota_0`.
+The board's configuration goes to `config`, which `make flash` writes.
 
 ### Rollback
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Releases main's head: commits the version, waits for the merge and CI's run,
-# signs the run's firmware artifact into its draft release, and publishes it. A rerun
-# continues from GitHub's state: the pull request, the run and the draft.
+# signs the run's firmware artifact into its draft release, and publishes it. A
+# rerun continues from GitHub's state: the pull request, the run and the draft.
 #
 #   script/release [<version>]
 #
@@ -113,28 +113,46 @@ wait_for_merge() { # <number>
     done
 }
 
-# Writes the signed images and the manifest to <dir>.
+# Prints a release asset's name, size and SHA-256 as JSON.
+asset_json() { # <file>
+    jq -n --arg name "$(basename "$1")" --argjson size "$(wc -c < "$1" | tr -d ' ')" \
+        --arg sha256 "$(shasum -a 256 "$1" | cut -d' ' -f1)" '{name: $name, size: $size, sha256: $sha256}'
+}
+
+# Writes each chip's signed image, bootloader and partition table, and the
+# manifest, to <dir>.
 sign_firmware() { # <run> <dir>
-    local run=$1 dir=$2 chip image size sha256
+    local run=$1 dir=$2 chip prefix image found=
     printf '%s\n' "$key" |
         "$espsecure" extract-public-key --version 2 --keyfile /dev/stdin "$dir/release-key.pub" >/dev/null
     jq -n --arg version "$version" --arg release "https://github.com/$repo/releases/tag/v$version" \
-        '{version: $version, release: $release, images: {}}' > "$dir/esp32-manifest.json"
+        '{version: $version, release: $release, chips: {}}' > "$dir/esp32-manifest.json"
     for chip in $(gh api "repos/$repo/actions/runs/$run/artifacts" \
         --jq '.artifacts[].name | select(startswith("firmware-")) | ltrimstr("firmware-")'); do
         gh run download "$run" --repo "$repo" --name "firmware-$chip" --dir "$dir/$chip"
-        image=ruuvi2mqtt-esp32-$chip.bin
+        [[ -f $dir/$chip/flash.json ]] || die "no flash.json in the $chip artifact of https://github.com/$repo/actions/runs/$run"
+        prefix=$dir/ruuvi2mqtt-esp32-$chip
+        image=$prefix.bin
         printf '%s\n' "$key" | "$espsecure" sign-data --version 2 --keyfile /dev/stdin \
-            --output "$dir/$image" "$dir/$chip/firmware-unsigned.bin" >/dev/null
-        "$espsecure" verify-signature --version 2 --keyfile "$dir/release-key.pub" "$dir/$image" >/dev/null
-        size=$(wc -c < "$dir/$image" | tr -d ' ')
-        sha256=$(shasum -a 256 "$dir/$image" | cut -d' ' -f1)
-        jq --arg chip "$chip" --arg name "$image" --argjson size "$size" --arg sha256 "$sha256" \
-            '.images[$chip] = {name: $name, size: $size, sha256: $sha256}' \
-            "$dir/esp32-manifest.json" > "$dir/manifest.new" && mv "$dir/manifest.new" "$dir/esp32-manifest.json"
-        echo "Signed $image"
+            --output "$image" "$dir/$chip/firmware-unsigned.bin" >/dev/null
+        "$espsecure" verify-signature --version 2 --keyfile "$dir/release-key.pub" "$image" >/dev/null
+        cp "$dir/$chip/bootloader.bin" "$prefix-bootloader.bin"
+        cp "$dir/$chip/partitions.bin" "$prefix-partitions.bin"
+        jq --arg chip "$chip" --slurpfile layout "$dir/$chip/flash.json" \
+            --argjson image "$(asset_json "$image")" \
+            --argjson bootloader "$(asset_json "$prefix-bootloader.bin")" \
+            --argjson table "$(asset_json "$prefix-partitions.bin")" \
+            '.chips[$chip] = {
+                image: $image,
+                bootloader: ($bootloader + $layout[0].bootloader),
+                partition_table: ($table + $layout[0].partition_table),
+                partitions: $layout[0].partitions
+            }' "$dir/esp32-manifest.json" > "$dir/manifest.new"
+        mv "$dir/manifest.new" "$dir/esp32-manifest.json"
+        echo "Signed $(basename "$image")"
+        found=1
     done
-    [[ -n ${image:-} ]] || die "no firmware in https://github.com/$repo/actions/runs/$run"
+    [[ -n $found ]] || die "no firmware in https://github.com/$repo/actions/runs/$run"
 }
 
 [[ $# -le 1 ]] || die "usage: script/release [<version>]"
