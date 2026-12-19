@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Releases main's head: commits the version, waits for the merge and CI's run,
-# signs CI's firmware into the run's draft release, and publishes it. A rerun
+# signs the run's firmware artifact into its draft release, and publishes it. A rerun
 # continues from GitHub's state: the pull request, the run and the draft.
 #
 #   script/release [<version>]
