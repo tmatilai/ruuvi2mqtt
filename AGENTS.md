@@ -122,8 +122,7 @@ Use one term per thing, in the docs, the comments and the commit messages.
 ## Writing style
 
 The rules cover the docs, the code comments, the commit messages and the
-replies. A review checks the changed text against them, and quotes the rule for
-each finding.
+replies.
 
 Be concise. Prefer short sentences that say one thing. Leave out summaries,
 restatements, and hedging. Describe the current state in the present tense, not
@@ -149,6 +148,10 @@ made-up values, such as `AA:BB:CC:DD:EE:01` and `broker.example`.
   range takes an en dash: "5–10 s".
 - Use a period or a colon between clauses, not an em dash.
 - An error message states each rule that can fail, so that it points at the fix.
+- Split a sentence of chained clauses ("so that …, which …, since …"), or keep
+  only the reason that decides.
+- Write plain technical English: no coined names, no personified code ("lets",
+  "takes care of") and no figures of speech ("ready to flash", "in place").
 
 ### Docs
 
@@ -177,12 +180,27 @@ entries stay on one line. `make fmt-docs` runs it, and `make lint` too.
   not "Return".
 - A comment on lines of its own ends with a period, also a one-line one. clap's
   help text is the exception: it follows the CLI convention of no final period.
+- A comment cites no doc section, such as "(README.md, Usage)", and names no
+  review or author.
 
 ### Commit messages
 
-A commit message states what changed and why in a few plain sentences. It leaves
-out what was not done, unless a reader would expect it. It has no trailers, such
-as `Co-Authored-By`.
+The subject is one imperative line. The body states what changed and why in a
+few plain sentences. It leaves out the list of changed files, and what was not
+done unless a reader would expect it. It has no trailers, such as
+`Co-Authored-By`.
+
+## Reviews
+
+A review checks the changed text against the writing rules, and quotes the rule
+for each finding. It reads the added lines of the docs, the comments, the
+changelog and the commit message before the added code. Each of those lines says
+what neither the code nor another doc says, and parses on the first reading.
+When those lines outnumber the added lines of code, the review reads them
+together again and cuts the ones that repeat others.
+
+A review also runs each changed script that reads a file on an empty file, and
+on a file whose last line has no newline.
 
 ## Docs to keep in sync
 
