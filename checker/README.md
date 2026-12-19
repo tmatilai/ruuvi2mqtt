@@ -229,4 +229,7 @@ The problems come first, worst first:
 - a board that restarted, on a fair or poor Wi-Fi signal, or with other firmware
   than most boards.
 
+A firmware update starts the board's cycle counter over, but does not count as a
+restart.
+
 An offline publisher and a low battery are left to Home Assistant's alerts.

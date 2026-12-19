@@ -452,7 +452,11 @@ impl Publisher {
         if self.cycle == Some(cycle.cycle) {
             return;
         }
-        if self.cycle.is_some_and(|last| cycle.cycle < last) {
+        // An image that fails before its first publish leaves the firmware
+        // unchanged, so its rollback still counts.
+        if self.cycle.is_some_and(|last| cycle.cycle < last)
+            && self.firmware.as_ref() == Some(&cycle.firmware)
+        {
             self.restarts += 1;
         }
         self.board = true;
