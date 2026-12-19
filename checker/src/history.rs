@@ -255,6 +255,17 @@ mod tests {
     }
 
     #[test]
+    fn an_install_across_buckets_is_no_restart() {
+        let mut h = History::default();
+        for (at, firmware, cycle) in [(T0, "1.5.2", 5), (T0 + BUCKET, "1.5.3", 1)] {
+            h.on_diagnostics(at, "c6", diagnostics(firmware, cycle, "{}").as_bytes());
+        }
+        let p = &h.window(T0 + BUCKET, 3600)["c6"];
+        assert_eq!(p.restarts, 0);
+        assert_eq!(p.firmware.as_deref(), Some("ruuvi2mqtt-esp32 1.5.3"));
+    }
+
+    #[test]
     fn prunes_after_a_day() {
         let mut h = History::default();
         minute(&mut h, T0, -70);
