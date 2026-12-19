@@ -241,6 +241,7 @@ jobs:
           cp "$elf" "$bootloader" "$idf_build/config/sdkconfig.h" partitions.csv "$out/"
           espflash save-image --chip "$MCU" "$elf" "$out/firmware-unsigned.bin"
           espflash partition-table --to-binary -o "$out/partitions.bin" partitions.csv
+          ./flash-layout.sh "$idf_build/config/sdkconfig.h" partitions.csv >"$out/flash.json"
 
       - name: Upload firmware
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
