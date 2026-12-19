@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Downloads CI's firmware of a ref for `make ota REF=` and `make flash REF=`.
+# Downloads the firmware artifact of a ref's CI run for `make ota REF=` and
+# `make flash REF=`.
 #
-#   ci-firmware.sh <chip> <ref> <dir>
+#   run-artifact.sh <chip> <ref> <dir>
 #
 # GITHUB_REPO names the repository, by default the checkout's.
 set -euo pipefail
@@ -11,9 +12,9 @@ die() {
   exit 1
 }
 
-[[ $# -eq 3 ]] || die "Usage: ci-firmware.sh <chip> <ref> <dir>"
+[[ $# -eq 3 ]] || die "Usage: run-artifact.sh <chip> <ref> <dir>"
 chip=$1 ref=$2 dir=$3
-command -v gh >/dev/null || die "gh not found: REF= downloads CI's firmware with the GitHub CLI"
+command -v gh >/dev/null || die "gh not found: REF= downloads the CI run's artifact with the GitHub CLI"
 repo=${GITHUB_REPO:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}
 
 # Where to start CI if the commit has no run.
@@ -76,7 +77,7 @@ conclusion=$(gh api "repos/$repo/actions/runs/$run" --jq .conclusion)
 
 rm -rf "$dir"
 gh run download "$run" --repo "$repo" --name "firmware-$chip" --dir "$dir" 2>/dev/null ||
-  die "No $chip firmware in $url: CI builds it for esp32c5, esp32c6 and esp32s3, and keeps it for 30 days"
+  die "No $chip firmware in $url: CI builds it for esp32c5, esp32c6 and esp32s3, and GitHub deletes it after 30 days"
 [[ -f $dir/firmware-unsigned.bin ]] ||
   die "No unsigned image in the $chip firmware of $url"
-echo "CI's $chip firmware of ${sha:0:7} ($subject), from $url"
+echo "The $chip artifact of ${sha:0:7} ($subject), from $url"
