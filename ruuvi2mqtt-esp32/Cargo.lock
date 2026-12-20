@@ -1173,7 +1173,7 @@ dependencies = [
 
 [[package]]
 name = "ruuvi2mqtt-esp32"
-version = "1.10.0"
+version = "1.10.1-dev"
 dependencies = [
  "anyhow",
  "embuild",

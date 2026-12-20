@@ -1,3 +1,5 @@
+## _Not released yet_
+
 ## 1.10.0 / 2026-12-20
 
 ### ruuvi2mqtt
