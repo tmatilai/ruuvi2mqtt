@@ -1,24 +1,23 @@
-## _Not released yet_
+## 1.10.0 / 2026-12-20
 
 ### ruuvi2mqtt
 
 #### Features
 
-- Publish the development image as `ghcr.io/tmatilai/ruuvi2mqtt:main`.
 - Attest the release tarballs and Docker images, and make the releases immutable.
+- Publish the development image as `ghcr.io/tmatilai/ruuvi2mqtt:main`.
 
 ### ruuvi2mqtt-esp32
 
 #### Features
 
-- `make ota REF=` signs the CI run's image, so it needs no espflash.
 - Add each chip's signed image, bootloader and partition table to the releases.
-- Add `make flash REF=` to flash a CI run's firmware without the ESP toolchain.
+- Add `make flash REF=` to flash a CI run's firmware artifact without the ESP toolchain.
 
 #### Fixes
 
-- Fix a crash right after the board connects to the broker, and pin the ESP-IDF components.
-- Fix `make ota REF=` installing a pull request's merge with `main` instead of the commit.
+- Fix a crash a few seconds after the board connects to the broker.
+- Fix `make ota REF=` installing a pull request's merge with its base branch instead of the commit.
 
 ## 1.9.0 / 2026-12-13
 
