@@ -6,7 +6,7 @@
 #
 # Auto-detection runs only for targets that need it and only when
 # boards/boards.conf exists. ESPFLASH_PORT limits it to one port.
-BOARD_TARGETS := all lint build image flash config ota monitor log
+BOARD_TARGETS := all lint build image flash config ota publish-release monitor log
 # The targets that talk to the board. They get its port in ESPFLASH_PORT.
 PORT_TARGETS := flash config monitor log
 BOARDS_SH = ESPFLASH_PORT='$(ESPFLASH_PORT)' WAIT='$(WAIT)' ./boards.sh
@@ -29,6 +29,11 @@ endif
 ifneq ($(filter ota,$(MAKECMDGOALS)),)
   ifeq ($(BOARD),)
     $(error BOARD is required: the board to update, as in make ota BOARD=kitchen)
+  endif
+endif
+ifneq ($(filter publish-release,$(MAKECMDGOALS)),)
+  ifeq ($(BOARD),)
+    $(error BOARD is required: the board whose broker gets the release, as in make publish-release BOARD=kitchen)
   endif
 endif
 
@@ -322,6 +327,34 @@ ota: $(if $(REF),artifact-image,image) ## Build, sign and install the firmware o
 	XDG_CONFIG_HOME=$(OTA_DIR) mosquitto_pub -q 1 -r -t "$$image" -f $(IMAGE); \
 	XDG_CONFIG_HOME=$(OTA_DIR) mosquitto_pub -q 1 -r -t "$$install" -m "$$command"; \
 	echo "Published the install command to $$install"
+
+RELEASE_URL = https://github.com/tmatilai/ruuvi2mqtt/releases/$(if $(RELEASE),download/$(RELEASE),latest/download)
+RELEASE_DIR = $(CARGO_TARGET_DIR)/release
+# Equals `MAX_MANIFEST_SIZE` in the app's `src/firmware.rs`. An instance with
+# `firmware.publish_releases` can't receive a larger retained manifest.
+MAX_MANIFEST_SIZE = 65536
+
+.PHONY: publish-release
+publish-release: ## Publish a release to BOARD's broker, retained: the latest, or RELEASE=v<version>
+	@mkdir -p $(OTA_DIR) $(RELEASE_DIR)
+	$(Q)$(HOST_CARGO) run --quiet $(HOST_TARGET) --bin ruuvi2mqtt-config -- $(CHIP) $(OTA_DIR)/config.bin --ota $(OTA_DIR)
+	@trap 'rm -f $(OTA_DIR)/mosquitto_pub' EXIT; set -e; \
+	{ read -r image; read -r install; read -r command; read -r base; } <$(OTA_DIR)/install; \
+	manifest=$(RELEASE_DIR)/esp32-manifest.json; \
+	curl -fsSL --max-filesize $(MAX_MANIFEST_SIZE) -o "$$manifest" "$(RELEASE_URL)/esp32-manifest.json"; \
+	jq -r '.chips | to_entries[] | "\(.key) \(.value.image.name) \(.value.image.sha256)"' "$$manifest" >$(RELEASE_DIR)/images; \
+	while read -r chip name sha256; do \
+	  case "$$chip$$name" in */*) echo "Invalid chip or file name in the manifest: $$chip $$name" >&2; exit 1;; esac; \
+	  curl -fsSL -o "$(RELEASE_DIR)/$$name" "$(RELEASE_URL)/$$name"; \
+	  actual=$$( (sha256sum "$(RELEASE_DIR)/$$name" 2>/dev/null || shasum -a 256 "$(RELEASE_DIR)/$$name") | cut -d' ' -f1); \
+	  [ "$$actual" = "$$sha256" ] || { echo "$$name has the SHA-256 $$actual, but the manifest says $$sha256" >&2; exit 1; }; \
+	done <$(RELEASE_DIR)/images; \
+	while read -r chip name sha256; do \
+	  echo "Publishing $$name to $$base/firmware/$$chip"; \
+	  XDG_CONFIG_HOME=$(OTA_DIR) mosquitto_pub -q 1 -r -t "$$base/firmware/$$chip" -f "$(RELEASE_DIR)/$$name"; \
+	done <$(RELEASE_DIR)/images; \
+	XDG_CONFIG_HOME=$(OTA_DIR) mosquitto_pub -q 1 -r -t "$$base/firmware/manifest" -f "$$manifest"; \
+	echo "Published firmware $$(jq -r .version "$$manifest") to $$base/firmware/manifest"
 
 .PHONY: monitor
 monitor: ## Open the interactive serial monitor

@@ -550,6 +550,7 @@ mod tests {
         };
         config::Config {
             mqtt: mqtt(),
+            firmware: config::Firmware::default(),
             devices: [(BDAddr::from([0xaa, 0x12, 0xbb, 0x34, 0xcc, 0x56]), device)].into(),
         }
     }

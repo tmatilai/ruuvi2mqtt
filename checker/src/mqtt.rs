@@ -68,8 +68,8 @@ fn mqtt_options(broker: &Broker, client_id: &str) -> Result<MqttOptions> {
         .unwrap_or(if broker.ca_file.is_some() { 8883 } else { 1883 });
     let mut options = MqttOptions::new(client_id, &broker.server, port);
     options.set_keep_alive(Duration::from_secs(15));
-    // Fits a board's OTA image, which can be as large as an app partition in
-    // the firmware's `partitions.csv`.
+    // Fits a firmware image on the broker, which can be as large as an app
+    // partition in the firmware's `partitions.csv`.
     options.set_max_packet_size(3 * 1024 * 1024, 10 * 1024);
     // clap requires TLS with a user.
     if let Some(user) = &broker.user {

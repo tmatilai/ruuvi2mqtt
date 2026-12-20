@@ -21,6 +21,8 @@ use crate::ruuvi::BDAddr;
 #[derive(Debug, Deserialize)]
 pub struct Config {
     pub mqtt: Mqtt,
+    #[serde(default)]
+    pub firmware: Firmware,
     #[serde_as(as = "HashMap<DisplayFromStr, _>")]
     pub devices: HashMap<BDAddr, Device>,
 }
@@ -72,6 +74,25 @@ impl Mqtt {
             }
         }
         Ok(())
+    }
+}
+
+/// The settings for publishing the ESP32 firmware's releases to the broker.
+#[derive(Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Firmware {
+    pub publish_releases: bool,
+    pub manifest_url: String,
+}
+
+impl Default for Firmware {
+    fn default() -> Self {
+        Self {
+            publish_releases: false,
+            manifest_url: String::from(
+                "https://github.com/tmatilai/ruuvi2mqtt/releases/latest/download/esp32-manifest.json",
+            ),
+        }
     }
 }
 
