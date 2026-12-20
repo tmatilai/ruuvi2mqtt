@@ -18,6 +18,7 @@
 #### Fixes
 
 - Fix a crash right after the board connects to the broker, and pin the ESP-IDF components.
+- Fix `make ota REF=` installing a pull request's merge with `main` instead of the commit.
 
 ## 1.9.0 / 2026-12-13
 

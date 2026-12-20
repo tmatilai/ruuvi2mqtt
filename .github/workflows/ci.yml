@@ -4,7 +4,8 @@ on:
   push:
     branches: ["main"]
   pull_request:
-  # `REF=` starts CI on a branch that has no pull request.
+  # `REF=` starts CI on a branch to build the branch's head, not its merge with
+  # the base branch.
   workflow_dispatch: {}
 
 concurrency:
