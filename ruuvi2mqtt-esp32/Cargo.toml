@@ -52,4 +52,4 @@ embuild = { version = "=0.33.7", features = ["espidf"] }
 remote_component = { name = "espressif/mqtt", version = "1.1.0" }
 # For the status page's <hostname>.local
 [[package.metadata.esp-idf-sys.extra_components]]
-remote_component = { name = "espressif/mdns", version = "1.14.1" }
+remote_component = { name = "espressif/mdns", version = "1.16.1" }
