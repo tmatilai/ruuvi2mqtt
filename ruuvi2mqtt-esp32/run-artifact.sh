@@ -21,10 +21,10 @@ repo=${GITHUB_REPO:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}
 branch=
 if [[ $ref =~ ^(refs/)?pull/([0-9]+)(/head)?$ ]]; then
   pr=${BASH_REMATCH[2]}
-  read -r commit head_repo < <(gh api "repos/$repo/pulls/$pr" \
-    --jq '.head.sha + " " + (.head.repo.full_name // "")' 2>/dev/null) ||
+  read -r commit head_repo branch < <(gh api "repos/$repo/pulls/$pr" \
+    --jq '.head.sha + " " + (.head.repo.full_name // "-") + " " + .head.ref' 2>/dev/null) ||
     die "No pull request $pr in $repo"
-  # Only the repository's own runs: a fork's pull request runs the fork's code.
+  # CI can't run on a fork's branch.
   [[ $head_repo == "$repo" ]] ||
     die "Pull request $pr is from a fork: REF= takes only CI's runs of $repo's own branches"
   missing="No commit $commit in $repo"
@@ -45,17 +45,19 @@ read -r sha subject < <(gh api "repos/$repo/commits/$commit" \
   --jq '.sha + " " + (.commit.message | split("\n")[0])' 2>/dev/null) ||
   die "$missing"
 
+# Not a pull request's run: it builds the merge with the base branch, and the
+# board would report that merge commit.
 find_run() {
   gh api "repos/$repo/actions/workflows/ci.yml/runs?head_sha=$sha" \
-    --jq "[.workflow_runs[] | select(.head_repository.full_name == \"$repo\")]
+    --jq "[.workflow_runs[] | select(.head_repository.full_name == \"$repo\")
+           | select(.event == \"push\" or .event == \"workflow_dispatch\")]
           | sort_by(.created_at) | last | .id // empty"
 }
 
 run=$(find_run)
 if [[ -z $run ]]; then
-  # A pushed branch that no pull request has: CI runs on it when started.
   [[ -n $branch && $(gh api "repos/$repo/branches/$branch" --jq .commit.sha 2>/dev/null) == "$sha" ]] ||
-    die "No CI run of $repo for $sha. CI runs on the pushes to main and on the pull requests, and REF= starts it on a branch whose head is the commit."
+    die "No CI run of $repo for $sha. REF= takes CI's runs of the pushes to main and its manual runs, and starts a manual run on a branch whose head is the commit."
   gh workflow run ci.yml --repo "$repo" --ref "$branch" >/dev/null
   echo "Started CI on $branch"
   for _ in {1..30}; do

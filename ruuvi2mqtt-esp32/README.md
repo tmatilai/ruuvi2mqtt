@@ -346,11 +346,12 @@ the firmware artifact of a pushed commit's CI run instead of building it, and
 sign it on the computer, so CI holds no key. They need the GitHub CLI, `gh`.
 
 `<ref>` is resolved by the checkout's git, such as `HEAD`, a branch, a tag or a
-SHA, and else by GitHub. `pull/<n>` names a pull request. CI builds its merge
-with the base branch, and the board reports that merge commit. A fork's pull
-request is refused, since its run builds the fork's code. If the commit has no
-CI run and is a pushed branch's head, `REF=` starts CI on the branch. A CI run
-that didn't succeed is refused too.
+SHA, and else by GitHub. `pull/<n>` names a pull request's head. A fork's pull
+request is refused, since CI can't run on the fork's branch. `REF=` takes the
+commit's newest CI run of a push or a manual run (`workflow_dispatch`). A pull
+request's run builds the merge with the base branch, so `REF=` doesn't take it.
+If the commit has no such run and is the head of a pushed branch, `REF=` starts
+a manual run on the branch. A CI run that didn't succeed is refused too.
 
 `make flash REF=` also writes the artifact's bootloader and partition table,
 with the checkout's configuration of the board. It needs Rust, and esptool and
