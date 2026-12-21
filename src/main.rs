@@ -32,6 +32,10 @@ pub enum Event {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    // rumqttc's `ca_file` TLS config uses the process-default provider, which
+    // rustls can't pick once a dependency enables the rustls `ring` feature.
+    let _ = rumqttc::tokio_rustls::rustls::crypto::aws_lc_rs::default_provider().install_default();
+
     let options = CliOptions::read();
 
     init_logger(options.log_level);
