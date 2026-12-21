@@ -18,18 +18,22 @@ use rumqttc::{
     Incoming, LastWill, MqttOptions, QoS, TlsConfiguration, Transport,
 };
 use serde::Serialize;
+use tokio::sync::watch;
 use tokio::time::sleep;
 
 use crate::Event::{self, MqttConnect, MqttDeviceUpdate};
 use crate::EventSender;
 use crate::config;
+use crate::firmware;
 use crate::homeassistant::SensorData;
 use crate::ruuvi::BDAddr;
 
 pub struct Mqtt {
     client: AsyncClient,
+    base_topic: String,
     status_topic: String,
     diagnostics_topic: String,
+    firmware_manifest: watch::Receiver<Option<String>>,
 }
 
 /// Retained on `<base_topic>/status/<client_id>`. The broker replaces it
@@ -61,25 +65,49 @@ pub struct EventLoop {
     tx: EventSender,
     client: AsyncClient,
     state_topic_prefix: String,
+    /// The retained manifest's topic, subscribed only with
+    /// `firmware.publish_releases`.
+    firmware_manifest_topic: Option<String>,
+    firmware_manifest: watch::Sender<Option<String>>,
 }
 
 impl Mqtt {
-    pub fn init(tx: EventSender, config: &config::Mqtt) -> Result<Self> {
-        let (client, eventloop) = AsyncClient::new(Self::options(config)?, 10);
+    pub fn init(
+        tx: EventSender,
+        config: &config::Mqtt,
+        firmware: &config::Firmware,
+    ) -> Result<Self> {
+        let (client, mqtt_eventloop) = AsyncClient::new(Self::options(config)?, 10);
 
-        let state_topic_prefix = format!("{}/", config.base_topic);
-        let event_loop_client = client.clone();
-        tokio::spawn(async move {
-            EventLoop::new(tx, event_loop_client, state_topic_prefix)
-                .run(eventloop)
-                .await;
-        });
+        let (manifest_tx, manifest_rx) = watch::channel(None);
+        let event_loop = EventLoop {
+            tx,
+            client: client.clone(),
+            state_topic_prefix: format!("{}/", config.base_topic),
+            firmware_manifest_topic: firmware
+                .publish_releases
+                .then(|| firmware::manifest_topic(&config.base_topic)),
+            firmware_manifest: manifest_tx,
+        };
+        tokio::spawn(async move { event_loop.run(mqtt_eventloop).await });
 
         Ok(Self {
             client,
+            base_topic: config.base_topic.clone(),
             status_topic: status_topic(config),
             diagnostics_topic: diagnostics_topic(config),
+            firmware_manifest: manifest_rx,
         })
+    }
+
+    /// Starts publishing the firmware's releases from the manifest at `url`.
+    pub fn publish_firmware_releases(&self, url: String) {
+        tokio::spawn(firmware::run(
+            self.client.clone(),
+            self.base_topic.clone(),
+            url,
+            self.firmware_manifest.clone(),
+        ));
     }
 
     /// Validates the options without connecting, for `--check-config`.
@@ -90,6 +118,12 @@ impl Mqtt {
     fn options(config: &config::Mqtt) -> Result<MqttOptions> {
         let mut options = MqttOptions::new(&config.client_id, &config.server, config.port());
         options.set_keep_alive(Duration::from_secs(15));
+        // Each limit is 1 KiB more than the largest payload, for the topic and
+        // the header.
+        options.set_max_packet_size(
+            firmware::MAX_MANIFEST_SIZE + 1024,
+            firmware::MAX_IMAGE_SIZE + 1024,
+        );
         options.set_last_will(LastWill::new(
             status_topic(config),
             Status::OFFLINE.payload(),
@@ -348,14 +382,6 @@ impl ServerCertVerifier for NoVerifier {
 }
 
 impl EventLoop {
-    pub fn new(tx: EventSender, client: AsyncClient, state_topic_prefix: String) -> Self {
-        Self {
-            tx,
-            client,
-            state_topic_prefix,
-        }
-    }
-
     pub async fn run(self, mut eventloop: MqttEventLoop) {
         log::info!("Starting MQTT event loop");
         loop {
@@ -380,17 +406,32 @@ impl EventLoop {
             MqttEvent::Incoming(Incoming::ConnAck(conn))
                 if conn.code == ConnectReturnCode::Success =>
             {
-                // `#` would also match the boards' OTA images, which exceed
-                // rumqttc's packet size limit.
+                // `#` would also match the firmware images, which exceed the
+                // incoming packet size limit.
                 let topic = format!("{}+", self.state_topic_prefix);
                 log::debug!("Subscribing to: {topic}");
                 if let Err(err) = self.client.subscribe(&topic, QoS::AtMostOnce).await {
                     log::error!("Failed to subscribe: {err}");
                 }
+                if let Some(topic) = &self.firmware_manifest_topic {
+                    // A broker that lost its retained messages sends no
+                    // manifest. The version from the previous connection
+                    // would then stop the instance from publishing the
+                    // release again.
+                    self.firmware_manifest.send_replace(None);
+                    log::debug!("Subscribing to: {topic}");
+                    if let Err(err) = self.client.subscribe(topic, QoS::AtLeastOnce).await {
+                        log::error!("Failed to subscribe: {err}");
+                    }
+                }
                 self.send_event(MqttConnect).await;
             }
             MqttEvent::Incoming(Incoming::Publish(msg)) => {
-                if let Some(suffix) = msg.topic.strip_prefix(&self.state_topic_prefix)
+                if self.firmware_manifest_topic.as_ref() == Some(&msg.topic) {
+                    let version = firmware::retained_version(&msg.payload);
+                    log::debug!("Firmware manifest on the broker: {version:?}");
+                    self.firmware_manifest.send_replace(version);
+                } else if let Some(suffix) = msg.topic.strip_prefix(&self.state_topic_prefix)
                     && let Ok(bdaddr) = BDAddr::from_str_no_delim(suffix)
                 {
                     self.send_event(MqttDeviceUpdate(bdaddr)).await;

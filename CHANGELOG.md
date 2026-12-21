@@ -1,5 +1,17 @@
 ## _Not released yet_
 
+### ruuvi2mqtt
+
+#### Features
+
+- Add `firmware.publish_releases` to publish the ESP32 firmware's releases to the broker.
+
+### ruuvi2mqtt-esp32
+
+#### Features
+
+- Add `make publish-release` to publish a release to a board's broker.
+
 ## 1.10.0 / 2026-12-20
 
 ### ruuvi2mqtt

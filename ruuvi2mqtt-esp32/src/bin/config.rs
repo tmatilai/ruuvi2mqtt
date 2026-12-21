@@ -1,7 +1,8 @@
 //! Checks the configuration in the environment variables and writes the
 //! `config` partition's contents to a file, for `make flash` and
-//! `make config`. With `--ota <dir>`, also writes what `make ota` needs to
-//! reach the board's broker. Runs on the computer, not on the board.
+//! `make config`. With `--ota <dir>`, also writes what `make ota` and
+//! `make publish-release` need to reach the board's broker. Runs on the
+//! computer, not on the board.
 //!
 //! Usage: `ruuvi2mqtt-config <chip> <file> [--ota <dir>]`
 
@@ -68,8 +69,8 @@ fn run(chip_name: &str, file: &str, ota_dir: Option<&Path>) -> Result<(), Vec<St
 
 /// Writes `mosquitto_pub`, the client's options for the board's broker, for
 /// `XDG_CONFIG_HOME=<dir>`: a file keeps the password off the command line.
-/// `install` has the image topic, the install topic and the command, a line
-/// each.
+/// `install` has the image topic, the install topic, the command and the base
+/// topic, a line each.
 fn write_ota(config: &Config, dir: &Path) -> std::io::Result<()> {
     let mut options = vec![
         format!("-h {}", config.mqtt_server),
@@ -108,6 +109,6 @@ fn write_ota(config: &Config, dir: &Path) -> std::io::Result<()> {
     let install = ota::install_topic(base, client_id);
     std::fs::write(
         dir.join("install"),
-        format!("{image}\n{install}\n{}\n", command.to_json()),
+        format!("{image}\n{install}\n{}\n{base}\n", command.to_json()),
     )
 }

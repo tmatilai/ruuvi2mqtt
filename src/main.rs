@@ -4,6 +4,7 @@
 mod config;
 mod devices;
 mod diagnostics;
+mod firmware;
 mod homeassistant;
 mod mqtt;
 mod ruuvi;
@@ -51,7 +52,14 @@ async fn main() -> Result<()> {
     let mut formats = FormatFilter::default();
 
     let (tx, mut rx) = mpsc::channel(32);
-    let mut mqtt = Mqtt::init(tx.clone(), &config.mqtt)?;
+    let mut mqtt = Mqtt::init(tx.clone(), &config.mqtt, &config.firmware)?;
+    // Publishing the firmware's releases starts at the first connection,
+    // because the retained manifest arrives only after that connection's
+    // subscription.
+    let mut firmware_url = config
+        .firmware
+        .publish_releases
+        .then(|| config.firmware.manifest_url.clone());
     let adapter = RuuviListener::new(tx.clone()).await?.start().await?;
     let mut diagnostics = Diagnostics::new(adapter);
     tokio::spawn(diagnostics::tick(tx));
@@ -75,6 +83,9 @@ async fn main() -> Result<()> {
                 }
                 for topic in homeassistant::stale_topics(&config) {
                     mqtt.clear_retained(topic);
+                }
+                if let Some(url) = firmware_url.take() {
+                    mqtt.publish_firmware_releases(url);
                 }
             }
             MqttDeviceUpdate(bdaddr) => {

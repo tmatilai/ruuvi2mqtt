@@ -381,6 +381,12 @@ To flash a board, write the bootloader and the partition table at their offsets
 and the image to `ota_0`, and erase `otadata`, so that the board boots `ota_0`.
 The board's configuration goes to `config`, which `make flash` writes.
 
+The app copies each new release's images and manifest to the broker with
+[`firmware.publish_releases`](../README.md#esp32-firmware-releases).
+`make publish-release BOARD=<name>` does the same once, for the latest release
+or `RELEASE=v<version>`. It connects with the board's `MQTT_*` settings, as
+`make ota` does, and needs curl and jq.
+
 ### Rollback
 
 The bootloader keeps a new image once the image has completed a successful

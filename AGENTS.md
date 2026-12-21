@@ -93,9 +93,9 @@ clippy and the unit tests on the host. A run on `main` pushes the image as
 `:main`, and on a release commit drafts the release (`script/release`).
 
 Not covered: no MQTT broker, no Bluetooth hardware, and no ESP32 runtime.
-Runtime behavior in `mqtt.rs`, `ruuvi/listener.rs`, `wifi.rs`, `ble.rs`, and
-`install.rs`, as well as YAML config parsing beyond the trycmd cases, is
-verified manually and on the test bed with the checker.
+Runtime behavior in `mqtt.rs`, `firmware.rs`, `ruuvi/listener.rs`, `wifi.rs`,
+`ble.rs`, and `install.rs`, as well as YAML config parsing beyond the trycmd
+cases, is verified manually and on the test bed with the checker.
 
 ## Terms
 

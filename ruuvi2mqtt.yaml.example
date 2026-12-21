@@ -20,6 +20,12 @@ mqtt:
   # boards, see README.md.
   #throttle: 60
 
+# Publishes the ESP32 firmware's releases to the broker, retained. See
+# README.md.
+#firmware:
+#  publish_releases: false
+#  manifest_url: "https://github.com/tmatilai/ruuvi2mqtt/releases/latest/download/esp32-manifest.json"
+
 devices:
   AA:12:BB:34:CC:56:
     name: Ruuvi Indoors

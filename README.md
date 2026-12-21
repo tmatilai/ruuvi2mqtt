@@ -151,6 +151,27 @@ as it is an attribute. To avoid it, set `throttle` above the ESP32's cycle. The
 ESP32 then publishes the tags it hears, and the app instances fill in when it
 misses one.
 
+### ESP32 firmware releases
+
+With `firmware.publish_releases: true`, the instance copies the
+[ESP32 firmware's releases](./ruuvi2mqtt-esp32/README.md#the-releases-firmware)
+to the broker. `firmware.publish_releases` is off by default, and an instance
+without it makes no HTTP requests.
+
+At the first connection and every 6 hours, the instance fetches
+`esp32-manifest.json` from `firmware.manifest_url`, the latest release by
+default. When the manifest's version differs from the retained one on the
+broker, the instance downloads the images from the manifest's directory and
+checks their sizes and SHA-256. It then publishes them retained, each image to
+`<base_topic>/firmware/<chip>` and the manifest last to
+`<base_topic>/firmware/manifest`. A failure is retried after 30 minutes.
+
+Several instances can publish to one broker. An MQTT client that subscribes to
+`#` receives the images, about 1.5–1.9 MB each. The instance's MQTT user needs
+to read `<base_topic>/firmware/manifest` and to publish to
+`<base_topic>/firmware/+`. Unlike `<base_topic>/firmware/#`, that pattern
+doesn't cover the boards' install commands and images.
+
 ## Development
 
 `make setup` installs the tools for the app and the ESP32 firmware. Renovate
