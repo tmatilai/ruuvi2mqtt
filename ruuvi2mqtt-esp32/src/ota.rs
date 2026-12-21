@@ -1,7 +1,15 @@
-//! The MQTT topics and the install command of an OTA update, shared by the
-//! firmware and the host tool.
+//! The OTA updates' MQTT topics and payloads, shared by the firmware and the
+//! host tool.
 
 use serde::Deserialize;
+use serde_json::{json, Value};
+
+/// The SHA-256 of the project's public signing key, from the `key` of a
+/// signature block, as `espsecure digest-sbv2-public-key` prints it.
+pub const RELEASE_KEY_DIGEST: [u8; 32] = [
+    0xfd, 0x46, 0x88, 0x4f, 0x04, 0x96, 0x1d, 0xf9, 0x03, 0xfa, 0x33, 0x37, 0xe7, 0x79, 0x58, 0xb8,
+    0x72, 0x3f, 0x9e, 0x1c, 0x14, 0x6d, 0x11, 0x30, 0x01, 0xea, 0x49, 0x2c, 0xe1, 0xa0, 0x02, 0xd3,
+];
 
 /// Returns the topic of the retained install command for the board with
 /// `client_id`.
@@ -15,6 +23,70 @@ pub fn install_topic(base_topic: &str, client_id: &str) -> String {
 #[must_use]
 pub fn image_topic(base_topic: &str, client_id: &str) -> String {
     format!("{base_topic}/firmware/board/{client_id}")
+}
+
+/// Returns the topic of the app's release image for `chip`.
+#[must_use]
+pub fn release_image_topic(base_topic: &str, chip: &str) -> String {
+    format!("{base_topic}/firmware/{chip}")
+}
+
+/// Returns the topic of the app's release manifest.
+#[must_use]
+pub fn manifest_topic(base_topic: &str) -> String {
+    format!("{base_topic}/firmware/manifest")
+}
+
+/// Returns the `update` entity's state topic for the board with `client_id`.
+#[must_use]
+pub fn state_topic(base_topic: &str, client_id: &str) -> String {
+    format!("{base_topic}/firmware/state/{client_id}")
+}
+
+/// Returns `BUILD_VERSION` as a semantic version, with the commit as build
+/// metadata: `1.10.0+abc1234`. Home Assistant can't parse `1.10.0 (abc1234)`,
+/// and ignores build metadata.
+#[must_use]
+pub fn installed_version(build_version: &str) -> String {
+    match build_version.split_once(" (") {
+        Some((version, revision)) => format!("{version}+{}", revision.trim_end_matches(')')),
+        None => build_version.to_string(),
+    }
+}
+
+/// An install's state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State<'a> {
+    /// No install is running. Clears an interrupted install's progress.
+    Idle,
+    /// The install has written `percentage` of the image. Clears the last
+    /// install's error.
+    Installing { percentage: u8 },
+    /// The install failed with this error.
+    Failed(&'a str),
+}
+
+/// Returns the payload of the `update` entity's state topic.
+#[must_use]
+pub fn state(installed_version: &str, state: State) -> String {
+    let mut payload = json!({ "installed_version": installed_version });
+    match state {
+        State::Idle => {
+            payload["in_progress"] = false.into();
+            payload["update_percentage"] = Value::Null;
+        }
+        State::Installing { percentage } => {
+            payload["in_progress"] = true.into();
+            payload["update_percentage"] = percentage.into();
+            payload["release_summary"] = "".into();
+        }
+        State::Failed(error) => {
+            payload["in_progress"] = false.into();
+            payload["update_percentage"] = Value::Null;
+            payload["release_summary"] = format!("The last install failed: {error}").into();
+        }
+    }
+    payload.to_string()
 }
 
 /// What an install command says: the topic that holds the signed image.
@@ -96,6 +168,44 @@ mod tests {
         assert_eq!(
             image_topic("ruuvi2mqtt", "b1"),
             "ruuvi2mqtt/firmware/board/b1"
+        );
+        assert_eq!(
+            release_image_topic("ruuvi2mqtt", "esp32c6"),
+            "ruuvi2mqtt/firmware/esp32c6"
+        );
+        assert_eq!(manifest_topic("ruuvi2mqtt"), "ruuvi2mqtt/firmware/manifest");
+        assert_eq!(
+            state_topic("ruuvi2mqtt", "b1"),
+            "ruuvi2mqtt/firmware/state/b1"
+        );
+    }
+
+    #[test]
+    fn installed_versions() {
+        assert_eq!(installed_version("1.10.0"), "1.10.0");
+        assert_eq!(
+            installed_version("1.11.0-dev (83e48fb)"),
+            "1.11.0-dev+83e48fb"
+        );
+        assert_eq!(
+            installed_version("1.11.0-dev (83e48fb-dirty)"),
+            "1.11.0-dev+83e48fb-dirty"
+        );
+    }
+
+    #[test]
+    fn states() {
+        assert_eq!(
+            state("1.10.0", State::Idle),
+            r#"{"in_progress":false,"installed_version":"1.10.0","update_percentage":null}"#
+        );
+        assert_eq!(
+            state("1.10.0", State::Installing { percentage: 40 }),
+            r#"{"in_progress":true,"installed_version":"1.10.0","release_summary":"","update_percentage":40}"#
+        );
+        assert_eq!(
+            state("1.10.0", State::Failed("No more of the image within 30s")),
+            r#"{"in_progress":false,"installed_version":"1.10.0","release_summary":"The last install failed: No more of the image within 30s","update_percentage":null}"#
         );
     }
 

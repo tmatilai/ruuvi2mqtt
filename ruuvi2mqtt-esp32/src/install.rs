@@ -85,6 +85,11 @@ impl Download {
         Ok(self.written == self.size)
     }
 
+    /// Returns the percentage of the image written.
+    pub fn percentage(&self) -> u8 {
+        u8::try_from(self.written * 100 / self.size).unwrap_or(100)
+    }
+
     /// Checks the image and its signature, and boots it at the next restart.
     pub fn finish(self) -> anyhow::Result<()> {
         if self.written != self.size {

@@ -1,6 +1,7 @@
 //! The MQTT client: the connection, the publishes and their acknowledgements,
-//! the discovery configs, and the OTA updates' commands and images.
+//! the discovery configs, and the OTA updates' commands, images and states.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -10,11 +11,12 @@ use esp_idf_svc::mqtt::client::{
     Details, EspMqttClient, EspMqttConnection, EventPayload, LwtConfiguration, MessageId,
     MqttClientConfiguration, QoS,
 };
+use esp_idf_svc::sys;
 use esp_idf_svc::tls::X509;
 use log::{error, info, warn};
 use ruuvi2mqtt_esp32::config;
 use ruuvi2mqtt_esp32::homeassistant::{self, Board, Mode};
-use ruuvi2mqtt_esp32::ota;
+use ruuvi2mqtt_esp32::ota::{self, State};
 use ruuvi2mqtt_esp32::payload;
 use ruuvi2mqtt_esp32::status::DISCOVERY_TOPIC;
 
@@ -23,6 +25,15 @@ use crate::system;
 
 /// How long clearing an install's command and image may take.
 const MQTT_CLEAR_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The value of `INSTALL_FAILED` after a failed install. Another image may
+/// keep other data at the same address, which is unlikely to hold this value.
+const INSTALL_FAILED_MAGIC: u32 = 0x1A57_FA11;
+
+/// Set while the broker has the state of a failed install, so that the next
+/// boot doesn't publish the idle state over it.
+#[link_section = ".rtc_noinit.install_failed"]
+static INSTALL_FAILED: AtomicU32 = AtomicU32::new(0);
 
 /// Downloads of an image per install, so that a connection that keeps
 /// dropping doesn't block the cycles.
@@ -36,8 +47,8 @@ enum Event {
     /// A new install command, `None` when it was cleared, or why it is
     /// invalid.
     Command(Result<Option<ota::Command>, String>),
-    /// More of the image is written.
-    Progress,
+    /// More of the image is written: the percentage written.
+    Progress(u8),
     /// The image is installed, or the reason why not.
     Installed(Result<(), String>),
 }
@@ -57,6 +68,12 @@ pub struct Mqtt {
     /// The last connect enqueued every discovery config.
     discovery_enqueued: bool,
     install_topic: String,
+    /// The topic of `make ota`'s image for this board.
+    board_image_topic: String,
+    /// The `update` entity's state topic, when the board has the entity.
+    state_topic: Option<String>,
+    /// The progress last published, in tenths.
+    reported: Option<u8>,
     /// The install command not yet carried out.
     command: Option<ota::Command>,
     /// Subscribed to the command's image on this connection.
@@ -73,7 +90,7 @@ impl Mqtt {
     /// Call [`Mqtt::wait_connected`] before publishing. With `discovery`, it
     /// publishes the discovery configs on connect.
     pub fn connect(discovery: bool) -> anyhow::Result<Self> {
-        Self::connect_with(discovery, Duration::from_secs(15))
+        Self::connect_with(discovery, false, Duration::from_secs(15))
     }
 
     /// Creates the client for an install. esp-mqtt sends no ping while it
@@ -81,10 +98,10 @@ impl Mqtt {
     /// for 1.5 times the keepalive, so 300 s fits a full app partition at
     /// 5 KB/s.
     pub fn connect_for_install() -> anyhow::Result<Self> {
-        Self::connect_with(false, Duration::from_secs(300))
+        Self::connect_with(false, true, Duration::from_secs(300))
     }
 
-    fn connect_with(discovery: bool, keep_alive: Duration) -> anyhow::Result<Self> {
+    fn connect_with(discovery: bool, install: bool, keep_alive: Duration) -> anyhow::Result<Self> {
         let scheme = if config::get().mqtt_tls {
             "mqtts"
         } else {
@@ -145,10 +162,13 @@ impl Mqtt {
             (None, _) => info!("MQTT login: anonymous"),
         }
 
-        let install_topic = ota::install_topic(
-            config::get().mqtt_base_topic.as_str(),
-            config::get().mqtt_client_id.as_str(),
-        );
+        let base_topic = config::get().mqtt_base_topic.as_str();
+        let client_id = config::get().mqtt_client_id.as_str();
+        let install_topic = ota::install_topic(base_topic, client_id);
+        // `release_signed` reads the flash, so a deep-sleep wake without
+        // discovery or an install skips it.
+        let state_topic = ((discovery || install) && system::release_signed())
+            .then(|| ota::state_topic(base_topic, client_id));
         let (tx, events) = mpsc::channel();
         let topic = install_topic.clone();
         thread::Builder::new()
@@ -169,6 +189,9 @@ impl Mqtt {
             status_topic,
             discovery_enqueued: false,
             install_topic,
+            board_image_topic: ota::image_topic(base_topic, client_id),
+            state_topic,
+            reported: None,
             command: None,
             image_subscribed: false,
             last_chunk_at: None,
@@ -280,7 +303,10 @@ impl Mqtt {
                 self.command = None;
                 self.installed = Some(Err(e));
             }
-            Event::Progress => self.last_chunk_at = Some(Instant::now()),
+            Event::Progress(percentage) => {
+                self.last_chunk_at = Some(Instant::now());
+                self.report_progress(percentage);
+            }
             Event::Installed(result) => self.installed = Some(result),
         }
     }
@@ -332,6 +358,7 @@ impl Mqtt {
             Ok(_) => {
                 self.image_subscribed = true;
                 self.last_chunk_at = Some(Instant::now());
+                self.report_progress(0);
             }
             Err(e) => warn!("Failed to subscribe to {}: {e}", command.image),
         }
@@ -343,7 +370,7 @@ impl Mqtt {
         while self.installed.is_none() {
             match self.events.recv_timeout(stall) {
                 Ok(event) => {
-                    if matches!(event, Event::Progress) {
+                    if matches!(event, Event::Progress(_)) {
                         progress();
                     }
                     self.handle(event);
@@ -356,9 +383,34 @@ impl Mqtt {
         Ok(())
     }
 
-    /// Clears the command and the image of an install that has ended, so that
-    /// it doesn't run again and the broker doesn't keep the image. Returns
-    /// whether the new image is ready to boot.
+    /// Publishes the install's progress at each tenth of the image. Not in
+    /// `pending`: a lost progress must not fail the install.
+    fn report_progress(&mut self, percentage: u8) {
+        let tenths = percentage / 10;
+        if self.reported.is_some_and(|reported| reported >= tenths) {
+            return;
+        }
+        let Some(topic) = &self.state_topic else {
+            return;
+        };
+        self.reported = Some(tenths);
+        INSTALL_FAILED.store(0, Ordering::Relaxed);
+        let payload = ota::state(
+            &ota::installed_version(env!("BUILD_VERSION")),
+            State::Installing { percentage },
+        );
+        if let Err(e) = self
+            .client
+            .publish(topic, QoS::AtMostOnce, true, payload.as_bytes())
+        {
+            warn!("Failed to publish the install's progress: {e}");
+        }
+    }
+
+    /// Clears the install command of an install that has ended, and the image
+    /// of `make ota`. Keeps a release image for the other boards. Publishes a
+    /// failure to the `update` entity. Returns whether the new image is ready to
+    /// boot.
     pub fn finish_install(&mut self) -> bool {
         let Some(result) = self.installed.take() else {
             return false;
@@ -367,14 +419,31 @@ impl Mqtt {
         if let Some(image) = &image {
             let _ = self.client.unsubscribe(image);
         }
-        for topic in std::iter::once(&self.install_topic).chain(&image) {
-            match self.client.publish(topic, QoS::AtLeastOnce, true, &[]) {
+        let board_image = image.filter(|image| *image == self.board_image_topic);
+        let mut publishes = vec![(self.install_topic.clone(), String::new())];
+        publishes.extend(board_image.map(|image| (image, String::new())));
+        // After a successful install, the new image publishes its state.
+        let failed_state = match (&self.state_topic, &result) {
+            (Some(topic), Err(e)) => {
+                let version = ota::installed_version(env!("BUILD_VERSION"));
+                publishes.push((topic.clone(), ota::state(&version, State::Failed(e))));
+                true
+            }
+            _ => false,
+        };
+        for (topic, payload) in &publishes {
+            match self
+                .client
+                .publish(topic, QoS::AtLeastOnce, true, payload.as_bytes())
+            {
                 Ok(id) => self.pending.push(id),
-                Err(e) => warn!("Failed to clear {topic}: {e}"),
+                Err(e) => warn!("Failed to publish {topic}: {e}"),
             }
         }
-        if let Err(e) = self.wait_published(MQTT_CLEAR_TIMEOUT) {
-            warn!("{e:#}");
+        match self.wait_published(MQTT_CLEAR_TIMEOUT) {
+            Ok(()) if failed_state => INSTALL_FAILED.store(INSTALL_FAILED_MAGIC, Ordering::Relaxed),
+            Ok(()) => {}
+            Err(e) => warn!("{e:#}"),
         }
         match result {
             Ok(()) => {
@@ -419,6 +488,7 @@ fn stalled(stall: Duration) -> String {
 }
 
 fn discovery_configs(status_topic: &str) -> Vec<(String, String)> {
+    let release_key = system::release_signed();
     let mut configs = homeassistant::configs(&Board {
         client_id: config::get().mqtt_client_id.as_str(),
         hostname: config::get().device_hostname.as_str(),
@@ -438,13 +508,45 @@ fn discovery_configs(status_topic: &str) -> Vec<(String, String)> {
             }
         },
         battery: config::get().battery_gauge,
+        release_key,
     });
+    // Without the entity, deletes the state of an earlier image.
+    let state = if !release_key {
+        Some(String::new())
+    } else if install_failed() {
+        None
+    } else {
+        Some(ota::state(
+            &ota::installed_version(env!("BUILD_VERSION")),
+            State::Idle,
+        ))
+    };
+    if let Some(state) = state {
+        configs.push((
+            ota::state_topic(
+                config::get().mqtt_base_topic.as_str(),
+                config::get().mqtt_client_id.as_str(),
+            ),
+            state,
+        ));
+    }
     // Deep sleep has no status. Deletes the one that the continuous mode
     // left, which would stay offline.
     if !config::get().ble_scan_continuous {
         configs.push((status_topic.to_string(), String::new()));
     }
     configs
+}
+
+/// Returns whether the broker has the state of an install that failed before
+/// this boot. `INSTALL_FAILED` holds its value only after `esp_restart()` or
+/// deep sleep.
+fn install_failed() -> bool {
+    let reason = unsafe { sys::esp_reset_reason() };
+    matches!(
+        reason,
+        sys::esp_reset_reason_t_ESP_RST_SW | sys::esp_reset_reason_t_ESP_RST_DEEPSLEEP
+    ) && INSTALL_FAILED.load(Ordering::Relaxed) == INSTALL_FAILED_MAGIC
 }
 
 /// Uses ESP-IDF's CA certificate bundle when TLS is on without
@@ -603,7 +705,9 @@ impl Install {
             self.write(data)
         };
         match result {
-            Ok(false) => Some(Event::Progress),
+            Ok(false) => Some(Event::Progress(
+                self.download.as_ref().map_or(0, Download::percentage),
+            )),
             Ok(true) => {
                 let finished = self.download.take().map(Download::finish);
                 self.image = None;

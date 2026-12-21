@@ -11,6 +11,7 @@
 #### Features
 
 - Add `make publish-release` to publish a release to a board's broker.
+- Add a Home Assistant `update` entity that installs the latest release.
 
 ## 1.10.0 / 2026-12-20
 

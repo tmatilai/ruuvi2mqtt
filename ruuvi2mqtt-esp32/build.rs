@@ -13,7 +13,7 @@ fn main() {
     // Set by esp-idf-sys on chips with a USB port of their own. main.rs checks it.
     println!("cargo:rustc-check-cfg=cfg(esp_idf_soc_usb_serial_jtag_supported)");
     // Set by esp-idf-sys when ESP-IDF checks an update's signature. mqtt.rs
-    // checks it.
+    // and system.rs check it.
     println!("cargo:rustc-check-cfg=cfg(esp_idf_secure_signed_on_update_no_secure_boot)");
     // Set by esp-idf-sys with `CONFIG_BT_NIMBLE_EXT_ADV`, which the original
     // ESP32 lacks. ble.rs checks it.
