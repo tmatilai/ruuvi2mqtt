@@ -3,6 +3,7 @@
 use serde_json::{json, Value};
 
 use crate::battery::Gauge;
+use crate::ota;
 
 pub struct Board<'a> {
     pub client_id: &'a str,
@@ -12,6 +13,8 @@ pub struct Board<'a> {
     pub chip: &'a str,
     pub mode: Mode,
     pub battery: Option<Gauge>,
+    /// Whether the project's key signed the running image.
+    pub release_key: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -94,11 +97,40 @@ pub fn configs(board: &Board) -> Vec<(String, String)> {
         ));
     }
 
+    if board.release_key {
+        configs.push(("update", "firmware", update(board, &status_topic)));
+    }
+
     let topic = |component, key| format!("homeassistant/{component}/{id}/{key}/config");
+    configs
+        .into_iter()
+        .map(|(component, key, mut config)| {
+            // The board is a bridge, so its entities are diagnostic, except
+            // the `update` entity.
+            if component != "update" {
+                config["entity_category"] = "diagnostic".into();
+            }
+            config["unique_id"] = format!("{id}_{key}").into();
+            config["device"] = device.clone();
+            (topic(component, key), config.to_string())
+        })
+        .chain(
+            unused(board)
+                .into_iter()
+                .map(|(component, key)| (topic(component, key), String::new())),
+        )
+        .collect()
+}
+
+/// Returns the component and the key of the configs that the board doesn't use.
+fn unused(board: &Board) -> Vec<(&'static str, &'static str)> {
     // TODO(2.0): Remove the retired Cycle.
     let mut unused = vec![("sensor", "cycle")];
     if let Mode::DeepSleep { .. } = board.mode {
         unused.extend([("sensor", "uptime_s"), ("binary_sensor", "status")]);
+    }
+    if !board.release_key {
+        unused.push(("update", "firmware"));
     }
     if board.battery.is_none() {
         unused.push(("sensor", "battery_voltage"));
@@ -109,21 +141,32 @@ pub fn configs(board: &Board) -> Vec<(String, String)> {
     if !board.battery.is_some_and(Gauge::has_usb) {
         unused.push(("binary_sensor", "usb"));
     }
-    configs
-        .into_iter()
-        .map(|(component, key, mut config)| {
-            // The board is a bridge, so its entities are diagnostic.
-            config["entity_category"] = "diagnostic".into();
-            config["unique_id"] = format!("{id}_{key}").into();
-            config["device"] = device.clone();
-            (topic(component, key), config.to_string())
-        })
-        .chain(
-            unused
-                .into_iter()
-                .map(|(component, key)| (topic(component, key), String::new())),
-        )
-        .collect()
+    unused
+}
+
+/// Returns the config of the `update` entity.
+fn update(board: &Board, status_topic: &str) -> Value {
+    let install = ota::Command {
+        image: ota::release_image_topic(board.base_topic, board.chip),
+    };
+    let mut config = json!({
+        "name": "Firmware",
+        "device_class": "firmware",
+        "entity_category": "config",
+        "state_topic": ota::state_topic(board.base_topic, board.client_id),
+        "latest_version_topic": ota::manifest_topic(board.base_topic),
+        "latest_version_template": "{{ value_json.version }}",
+        "release_url": concat!(env!("CARGO_PKG_REPOSITORY"), "/releases"),
+        "command_topic": ota::install_topic(board.base_topic, board.client_id),
+        "payload_install": install.to_json(),
+        // A deep-sleep board receives the command at its next wake.
+        "retain": true,
+    });
+    if let Mode::Continuous = board.mode {
+        config["availability_topic"] = status_topic.into();
+        config["availability_template"] = "{{ value_json.state }}".into();
+    }
+    config
 }
 
 /// The sensors that read a diagnostics field of the same name.
@@ -240,6 +283,7 @@ mod tests {
             chip: "esp32c6",
             mode,
             battery: None,
+            release_key: false,
         }
     }
 
@@ -265,6 +309,7 @@ mod tests {
                 "homeassistant/sensor/kitchen_esp32/tags/config",
                 "homeassistant/binary_sensor/kitchen_esp32/status/config",
                 "homeassistant/sensor/kitchen_esp32/cycle/config",
+                "homeassistant/update/kitchen_esp32/firmware/config",
                 "homeassistant/sensor/kitchen_esp32/battery_voltage/config",
                 "homeassistant/sensor/kitchen_esp32/battery/config",
                 "homeassistant/binary_sensor/kitchen_esp32/usb/config",
@@ -338,12 +383,13 @@ mod tests {
                 "homeassistant/sensor/kitchen_esp32/cycle/config",
                 "homeassistant/sensor/kitchen_esp32/uptime_s/config",
                 "homeassistant/binary_sensor/kitchen_esp32/status/config",
+                "homeassistant/update/kitchen_esp32/firmware/config",
                 "homeassistant/sensor/kitchen_esp32/battery_voltage/config",
                 "homeassistant/sensor/kitchen_esp32/battery/config",
                 "homeassistant/binary_sensor/kitchen_esp32/usb/config",
             ]
         );
-        for topic in &topics[6..9] {
+        for topic in &topics[6..10] {
             assert_eq!(config(&configs, topic), "");
         }
         assert_eq!(
@@ -426,5 +472,41 @@ mod tests {
                 r#""value_template":"{{ ('ON' if value_json.battery.usb else 'OFF') if value_json.battery else none }}"}"#
             )
         );
+    }
+
+    #[test]
+    fn release_key() {
+        let topic = "homeassistant/update/kitchen_esp32/firmware/config";
+        let update = |mode| {
+            config(
+                &configs(&Board {
+                    release_key: true,
+                    ..board(mode)
+                }),
+                topic,
+            )
+            .to_string()
+        };
+        assert_eq!(
+            update(Mode::DeepSleep { expire_after: 195 }),
+            [
+                r#"{"command_topic":"ruuvi2mqtt/firmware/install/kitchen.esp32","#,
+                r#""device":{"#,
+                DEVICE,
+                r#","device_class":"firmware","entity_category":"config","#,
+                r#""latest_version_template":"{{ value_json.version }}","#,
+                r#""latest_version_topic":"ruuvi2mqtt/firmware/manifest","#,
+                r#""name":"Firmware","#,
+                r#""payload_install":"{\"image\":\"ruuvi2mqtt/firmware/esp32c6\"}","#,
+                r#""release_url":"https://github.com/tmatilai/ruuvi2mqtt/releases","#,
+                r#""retain":true,"state_topic":"ruuvi2mqtt/firmware/state/kitchen.esp32","#,
+                r#""unique_id":"kitchen_esp32_firmware"}"#,
+            ]
+            .concat()
+        );
+        assert!(update(Mode::Continuous).starts_with(concat!(
+            r#"{"availability_template":"{{ value_json.state }}","#,
+            r#""availability_topic":"ruuvi2mqtt/status/kitchen.esp32","#,
+        )));
     }
 }

@@ -1,10 +1,11 @@
 //! Board values that need ESP-IDF.
 
 use std::ffi::CStr;
+use std::sync::OnceLock;
 
 use esp_idf_svc::partition::EspPartition;
 use esp_idf_svc::sys;
-use ruuvi2mqtt_esp32::config;
+use ruuvi2mqtt_esp32::{config, ota};
 
 /// The connected access point.
 pub fn ap_record() -> Option<sys::wifi_ap_record_t> {
@@ -46,6 +47,48 @@ pub fn chip() -> &'static str {
 pub fn image_sha256() -> &'static [u8; 32] {
     // SAFETY: the running app's descriptor is static.
     unsafe { &(*sys::esp_app_get_description()).app_elf_sha256 }
+}
+
+/// Returns whether the project's key signed the running image. Cached: the
+/// check reads the flash.
+pub fn release_signed() -> bool {
+    static SIGNED: OnceLock<bool> = OnceLock::new();
+    *SIGNED.get_or_init(|| signing_key_digests().contains(&ota::RELEASE_KEY_DIGEST))
+}
+
+/// Returns the SHA-256 of each key that signed the running image.
+#[cfg(esp_idf_secure_signed_on_update_no_secure_boot)]
+fn signing_key_digests() -> Vec<[u8; 32]> {
+    /// `esp_image_sig_public_key_digests_t`, which esp-idf-sys doesn't bind.
+    #[repr(C)]
+    struct KeyDigests {
+        key_digests: [[u8; 32]; sys::SOC_EFUSE_SECURE_BOOT_KEY_DIGESTS as usize],
+        num_digests: core::ffi::c_uint,
+    }
+    unsafe extern "C" {
+        fn esp_secure_boot_get_signature_blocks_for_running_app(
+            digest_public_keys: bool,
+            public_key_digests: *mut KeyDigests,
+        ) -> sys::esp_err_t;
+    }
+    let mut digests = KeyDigests {
+        key_digests: Default::default(),
+        num_digests: 0,
+    };
+    // Reads the signature blocks without checking the image again.
+    if unsafe { esp_secure_boot_get_signature_blocks_for_running_app(true, &raw mut digests) }
+        != sys::ESP_OK
+    {
+        return Vec::new();
+    }
+    let count = (digests.num_digests as usize).min(digests.key_digests.len());
+    digests.key_digests[..count].to_vec()
+}
+
+/// Without signed apps, as on the original ESP32, no key signs the image.
+#[cfg(not(esp_idf_secure_signed_on_update_no_secure_boot))]
+fn signing_key_digests() -> Vec<[u8; 32]> {
+    Vec::new()
 }
 
 /// The contents of the `config` partition.

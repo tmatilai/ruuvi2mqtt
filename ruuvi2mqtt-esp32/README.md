@@ -325,13 +325,17 @@ checks the signature, and restarts into the new image. A board in the deep-sleep
 mode installs on its next wake. A board in the continuous mode first stops its
 status page and BLE, because the ESP32-C5 has too little heap for TLS beside
 them. After an install or a failure, the board clears both messages, so that it
-doesn't install the image again and the broker doesn't keep it. It skips an
-image that it already runs.
+doesn't install the image again and the broker doesn't keep it. It installs
+older images too, but skips the one that it runs.
 
-The board's MQTT user needs read and write access to `<base_topic>/firmware/#`.
-Without write access, the board can't clear the messages and receives the image
-again at every connect. The password is in `target/<chip>/ota/mosquitto_pub`
-only while `make ota` runs.
+The board's MQTT user needs to read `<base_topic>/firmware/#`, and to publish to
+`<base_topic>/firmware/install/+`, `<base_topic>/firmware/board/+` and
+`<base_topic>/firmware/state/+`. Without write access, the board can't clear the
+messages and receives the image again at every connect. The password is in
+`target/<chip>/ota/mosquitto_pub` only while `make ota` runs. Don't give the
+board's user write access to `<base_topic>/firmware/+`: anyone who reads the
+password from the board's flash could then replace the release images that all
+the boards install.
 
 The app instances on the broker need ruuvi2mqtt 1.9.0 or newer. The image
 disconnects older ones.
@@ -385,7 +389,37 @@ The app copies each new release's images and manifest to the broker with
 [`firmware.publish_releases`](../README.md#esp32-firmware-releases).
 `make publish-release BOARD=<name>` does the same once, for the latest release
 or `RELEASE=v<version>`. It connects with the board's `MQTT_*` settings, as
-`make ota` does, and needs curl and jq.
+`make ota` does, and needs curl and jq. Its MQTT user needs to publish to
+`<base_topic>/firmware/+`. Set `MQTT_USER` and `MQTT_PASSWORD` to such a user,
+not the board's ([Installing](#installing)).
+
+### Updates from Home Assistant
+
+A board that runs an image signed with the project's key has a Firmware `update`
+entity in Home Assistant. Its latest version is the `version` in
+`<base_topic>/firmware/manifest`. **Install** publishes
+`{"image": "<base_topic>/firmware/<chip>"}` as the board's install command. The
+board then [installs](#installing) the release image, but leaves it on the
+broker for the other boards.
+
+The board publishes the entity's state, retained, to
+`<base_topic>/firmware/state/<client_id>`:
+
+```json
+{
+  "installed_version": "1.11.0-dev+83e48fb",
+  "in_progress": true,
+  "update_percentage": 40,
+  "release_summary": ""
+}
+```
+
+`installed_version` has the commit as build metadata, which Home Assistant
+ignores. After a failed install, `release_summary` has the error.
+
+Home Assistant's MQTT user needs to read `<base_topic>/firmware/manifest` and
+`<base_topic>/firmware/state/+`, and to publish to
+`<base_topic>/firmware/install/+`.
 
 ### Rollback
 
@@ -483,9 +517,9 @@ The board is a device in Home Assistant, with sensors from its
 connectivity sensor, and the device links to the status page. In the deep-sleep
 mode, the sensors expire after three cycles without diagnostics. The "Tags
 heard" sensor counts the cycle's tags, with `tags` as its attributes. With
-`BATTERY`, the battery has sensors too. All the entities are diagnostic. "Access
-point", "Free heap" and, with a battery level, "Battery voltage" are disabled by
-default.
+`BATTERY`, the battery has sensors too. All the entities are diagnostic, except
+the [`update` entity](#updates-from-home-assistant). "Access point", "Free heap"
+and, with a battery level, "Battery voltage" are disabled by default.
 
 ## Diagnostics
 

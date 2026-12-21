@@ -164,13 +164,15 @@ default. When the manifest's version differs from the retained one on the
 broker, the instance downloads the images from the manifest's directory and
 checks their sizes and SHA-256. It then publishes them retained, each image to
 `<base_topic>/firmware/<chip>` and the manifest last to
-`<base_topic>/firmware/manifest`. A failure is retried after 30 minutes.
+`<base_topic>/firmware/manifest`. A failure is retried after 30 minutes. The
+boards install the releases from
+[Home Assistant](./ruuvi2mqtt-esp32/README.md#updates-from-home-assistant).
 
 Several instances can publish to one broker. An MQTT client that subscribes to
 `#` receives the images, about 1.5–1.9 MB each. The instance's MQTT user needs
 to read `<base_topic>/firmware/manifest` and to publish to
 `<base_topic>/firmware/+`. Unlike `<base_topic>/firmware/#`, that pattern
-doesn't cover the boards' install commands and images.
+doesn't cover the boards' install commands, images and states.
 
 ## Development
 
