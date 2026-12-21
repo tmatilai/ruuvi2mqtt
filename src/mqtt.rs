@@ -153,10 +153,14 @@ impl Mqtt {
         if config.tls {
             let transport = if config.tls_insecure {
                 log::warn!("TLS certificate verification is disabled (tls_insecure: true)");
-                let tls_config = ClientConfig::builder()
-                    .dangerous()
-                    .with_custom_certificate_verifier(Arc::new(NoVerifier))
-                    .with_no_client_auth();
+                let tls_config = ClientConfig::builder_with_provider(Arc::new(
+                    rumqttc::tokio_rustls::rustls::crypto::aws_lc_rs::default_provider(),
+                ))
+                .with_safe_default_protocol_versions()
+                .context("Failed to set up TLS 1.2 and 1.3 with the aws-lc-rs crypto provider")?
+                .dangerous()
+                .with_custom_certificate_verifier(Arc::new(NoVerifier))
+                .with_no_client_auth();
                 Transport::Tls(TlsConfiguration::Rustls(Arc::new(tls_config)))
             } else if let Some(ca_file) = &config.ca_file {
                 let ca = std::fs::read(ca_file)
@@ -180,9 +184,13 @@ impl Mqtt {
                         .add(cert)
                         .context("Failed to add platform TLS certificate")?;
                 }
-                let tls_config = ClientConfig::builder()
-                    .with_root_certificates(root_cert_store)
-                    .with_no_client_auth();
+                let tls_config = ClientConfig::builder_with_provider(Arc::new(
+                    rumqttc::tokio_rustls::rustls::crypto::aws_lc_rs::default_provider(),
+                ))
+                .with_safe_default_protocol_versions()
+                .context("Failed to set up TLS 1.2 and 1.3 with the aws-lc-rs crypto provider")?
+                .with_root_certificates(root_cert_store)
+                .with_no_client_auth();
                 Transport::Tls(TlsConfiguration::Rustls(Arc::new(tls_config)))
             };
             options.set_transport(transport);
