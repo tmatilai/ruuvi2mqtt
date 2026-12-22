@@ -257,10 +257,11 @@ wake.
 ```sh
 make flash               # build and flash the firmware and the configuration (the first build compiles ESP-IDF, so it is slow)
 make config              # write only the configuration
-make flash REF=main      # flash a CI run's artifact instead, see A CI run's artifact
+make flash REF=main      # flash a CI run's artifact instead, see Firmware from GitHub
 make flash monitor       # build, flash, and open the serial monitor
 make ota BOARD=kitchen   # build and install the firmware over MQTT, see OTA updates
 make ota BOARD=kitchen REF=pull/123   # install a CI run's artifact instead
+make ota BOARD=kitchen REF=v1.10.0    # install a release instead
 make image               # build and sign the image only
 make build               # build only
 make monitor             # open the interactive serial monitor
@@ -343,7 +344,7 @@ disconnects older ones.
 A board that takes no OTA updates, such as one that runs older firmware, never
 clears the messages. Clear them with `mosquitto_pub -r -n -t <topic>`.
 
-### A CI run's artifact
+### Firmware from GitHub
 
 `make ota BOARD=<name> REF=<ref>` and `make flash BOARD=<name> REF=<ref>` take
 the firmware artifact of a pushed commit's CI run instead of building it, and
@@ -357,10 +358,14 @@ request's run builds the merge with the base branch, so `REF=` doesn't take it.
 If the commit has no such run and is the head of a pushed branch, `REF=` starts
 a manual run on the branch. A CI run that didn't succeed is refused too.
 
-`make flash REF=` also writes the artifact's bootloader and partition table,
-with the checkout's configuration of the board. It needs Rust, and esptool and
-espsecure from an ESP-IDF build or `pip install esptool`, but not the ESP
-toolchain.
+A version tag, such as `REF=v1.10.0`, takes the
+[release's firmware](#the-releases-firmware) instead, and checks its signature
+against `release-public-key.pem`.
+
+`make flash REF=` also writes the downloaded bootloader and partition table,
+with the checkout's configuration of the board. It needs Rust and jq, and
+esptool and espsecure from an ESP-IDF build or `pip install esptool`, but not
+the ESP toolchain.
 
 The `firmware-<chip>` artifact holds the unsigned image `firmware-unsigned.bin`,
 ESP-IDF's bootloader `bootloader.bin`, the partition table `partitions.bin` and

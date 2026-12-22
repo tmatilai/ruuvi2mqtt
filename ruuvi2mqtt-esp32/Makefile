@@ -206,12 +206,16 @@ build: esp-idf-sys-config ## Build the firmware (release)
 	$(Q)$(CARGO) build --release --target $(TARGET) --bin ruuvi2mqtt-esp32
 
 CONFIG_FILE = $(CARGO_TARGET_DIR)/config.bin
-RUN_ARTIFACT = $(CARGO_TARGET_DIR)/run-artifact
-# REF's partitions can differ from the checkout's.
-PARTITIONS_CSV = $(if $(REF),$(RUN_ARTIFACT)/partitions.csv,partitions.csv)
-# $(call partition,<name>,<column>): 4 is the offset, 5 the size.
-partition = $(shell awk -F, '$$1 == "$(1)" { gsub(/ /, "", $$$(2)); print $$$(2) }' $(PARTITIONS_CSV))
-CONFIG_OFFSET = $(call partition,config,4)
+REF_DIR = $(CARGO_TARGET_DIR)/ref
+# A release outlives its CI run's artifact.
+REF_FIRMWARE = $(if $(shell printf '%s\n' '$(REF)' | grep -Ex 'v[0-9]+\.[0-9]+\.[0-9]+'),./release-firmware.sh,./run-artifact.sh)
+# $(call layout,<jq path>): a value from REF's flash.json. REF's layout can
+# differ from the checkout's.
+layout = $(or $(shell jq -er '$(1)' $(REF_DIR)/flash.json 2>/dev/null),$(error No $(1) in $(REF_DIR)/flash.json))
+csv_column = $(if $(filter offset,$(1)),4,5)
+# $(call partition,<name>,offset|size)
+partition = $(if $(REF),$(call layout,.partitions.$(1).$(2)),$(shell awk -F, '$$1 == "$(1)" { gsub(/ /, "", $$$(call csv_column,$(2))); print $$$(call csv_column,$(2)) }' partitions.csv))
+CONFIG_OFFSET = $(call partition,config,offset)
 
 # --- Signed images -----------------------------------------------------------
 # The newest ESP-IDF build: its bootloader, its sdkconfig.h, and the Python
@@ -225,17 +229,19 @@ IDF_BUILD = $(patsubst %/bootloader/bootloader.bin,%,$(shell ls -t \
 IDF_PYTHON = $(dir $(shell sed -n 's/^PYTHON:[A-Z]*=//p' $(IDF_BUILD)/CMakeCache.txt 2>/dev/null))
 IDF_PYTHON_MISSING = $(if $(IDF_PYTHON),,$(error No ESP-IDF build with a Python environment in $(CARGO_TARGET_DIR)/$(TARGET)/release/build))
 # $(call tool_missing,<tool>): fails unless the ESP-IDF build or the PATH has
-# the tool. A CI run's artifact needs no build.
+# the tool: `REF=` needs no build.
 tool_missing = $(if $(shell command -v $(IDF_PYTHON)$(1) 2>/dev/null),,$(error $(1) not found: build the firmware once, which installs it with ESP-IDF, or install esptool))
 ESPSECURE = $(IDF_PYTHON)espsecure
 ESPTOOL = $(IDF_PYTHON)esptool $(if $(ESPFLASH_PORT),--port $(ESPFLASH_PORT)) $(if $(ESPFLASH_BAUD),--baud $(ESPFLASH_BAUD))
 ELF = $(CARGO_TARGET_DIR)/$(TARGET)/release/ruuvi2mqtt-esp32
 IMAGE = $(CARGO_TARGET_DIR)/firmware.bin
-BOOTLOADER = $(if $(REF),$(RUN_ARTIFACT)/bootloader.bin,$(IDF_BUILD)/bootloader/bootloader.bin)
-SDKCONFIG_H = $(if $(REF),$(RUN_ARTIFACT)/sdkconfig.h,$(IDF_BUILD)/config/sdkconfig.h)
+BOOTLOADER = $(if $(REF),$(REF_DIR)/bootloader.bin,$(IDF_BUILD)/bootloader/bootloader.bin)
+SDKCONFIG_H = $(IDF_BUILD)/config/sdkconfig.h
 # $(call sdkconfig,<name>): the value of an option in the build's sdkconfig.h.
 sdkconfig = $(or $(shell sed -n 's/^\#define $(1) //p' $(SDKCONFIG_H)),$(error No $(1) in $(SDKCONFIG_H)))
-PARTITION_TABLE = $(if $(REF),$(RUN_ARTIFACT)/partitions.bin,$(CARGO_TARGET_DIR)/partitions.bin)
+BOOTLOADER_OFFSET = $(if $(REF),$(call layout,.bootloader.offset),$(call sdkconfig,CONFIG_BOOTLOADER_OFFSET_IN_FLASH))
+PARTITION_TABLE = $(if $(REF),$(REF_DIR)/partitions.bin,$(CARGO_TARGET_DIR)/partitions.bin)
+PARTITION_TABLE_OFFSET = $(if $(REF),$(call layout,.partition_table.offset),$(call sdkconfig,CONFIG_PARTITION_TABLE_OFFSET))
 OTADATA_BLANK = $(CARGO_TARGET_DIR)/otadata.bin
 OTA_DIR = $(CARGO_TARGET_DIR)/ota
 
@@ -284,8 +290,8 @@ endif
 artifact-image: signing-key
 	$(call tool_missing,espsecure)
 	@mkdir -p $(CARGO_TARGET_DIR)
-	$(Q)./run-artifact.sh $(CHIP) '$(REF)' $(RUN_ARTIFACT)
-	@cp $(RUN_ARTIFACT)/firmware-unsigned.bin $(IMAGE).unsigned
+	$(Q)ESPSECURE='$(ESPSECURE)' $(REF_FIRMWARE) $(CHIP) '$(REF)' $(REF_DIR)
+	@cp $(REF_DIR)/firmware-unsigned.bin $(IMAGE).unsigned
 	@echo 'Signing the image...'
 	$(Q)$(SIGN)
 
@@ -296,20 +302,20 @@ config-file:
 	$(Q)$(HOST_CARGO) run --quiet $(HOST_TARGET) --bin ruuvi2mqtt-config -- $(CHIP) $(CONFIG_FILE)
 
 .PHONY: flash
-flash: $(if $(REF),artifact-image,image) config-file ## Build, sign and flash the firmware and the configuration, or the CI run's artifact of REF (`make flash monitor` to watch it)
+flash: $(if $(REF),artifact-image,image) config-file ## Build, sign and flash the firmware and the configuration, or REF's firmware (`make flash monitor` to watch it)
 	$(if $(REF),,$(Q)espflash partition-table --to-binary -o $(PARTITION_TABLE) partitions.csv)
-	@head -c $$(($(call partition,otadata,5))) /dev/zero | LC_ALL=C tr '\0' '\377' >$(OTADATA_BLANK)
+	@head -c $$(($(call partition,otadata,size))) /dev/zero | LC_ALL=C tr '\0' '\377' >$(OTADATA_BLANK)
 	$(if $(REF),$(call tool_missing,esptool),$(IDF_PYTHON_MISSING))
 	@# ESP-IDF's bootloader, for the rollback. A blank otadata boots ota_0.
 	@# Its header has `CONFIG_ESPTOOLPY_FLASHSIZE`, 2 MB by default, too small
 	@# for the partitions, so `--flash-size detect` writes the board's size.
 	@echo 'Flashing the board...'
 	$(Q)$(ESPTOOL) --chip $(CHIP) write-flash --flash-size detect \
-	  $(call sdkconfig,CONFIG_BOOTLOADER_OFFSET_IN_FLASH) $(BOOTLOADER) \
-	  $(call sdkconfig,CONFIG_PARTITION_TABLE_OFFSET) $(PARTITION_TABLE) \
-	  $(call partition,otadata,4) $(OTADATA_BLANK) \
+	  $(BOOTLOADER_OFFSET) $(BOOTLOADER) \
+	  $(PARTITION_TABLE_OFFSET) $(PARTITION_TABLE) \
+	  $(call partition,otadata,offset) $(OTADATA_BLANK) \
 	  $(CONFIG_OFFSET) $(CONFIG_FILE) \
-	  $(call partition,ota_0,4) $(IMAGE)
+	  $(call partition,ota_0,offset) $(IMAGE)
 
 .PHONY: config
 config: config-file ## Write only the configuration, without building the firmware
@@ -317,7 +323,7 @@ config: config-file ## Write only the configuration, without building the firmwa
 	$(Q)espflash write-bin --non-interactive $(CONFIG_OFFSET) $(CONFIG_FILE)
 
 .PHONY: ota
-ota: $(if $(REF),artifact-image,image) ## Build, sign and install the firmware over MQTT on BOARD, or the CI run's artifact of REF
+ota: $(if $(REF),artifact-image,image) ## Build, sign and install the firmware over MQTT on BOARD, or REF's firmware
 	@mkdir -p $(OTA_DIR)
 	@# Not CONFIG_FILE, which holds what `make flash` or `make config` last wrote.
 	$(Q)$(HOST_CARGO) run --quiet $(HOST_TARGET) --bin ruuvi2mqtt-config -- $(CHIP) $(OTA_DIR)/config.bin --ota $(OTA_DIR)
