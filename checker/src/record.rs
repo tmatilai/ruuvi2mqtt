@@ -36,6 +36,8 @@ pub struct Recorder {
     status_pages: BTreeMap<String, String>,
     /// Since when each of the page's problems has lasted, by its key.
     problems: BTreeMap<String, u64>,
+    /// The IDs of the devices that the Air simulator advertises.
+    pub simulated: Vec<String>,
 }
 
 struct Status {
@@ -64,6 +66,7 @@ impl Recorder {
             statuses: BTreeMap::new(),
             status_pages: BTreeMap::new(),
             problems: BTreeMap::new(),
+            simulated: Vec::new(),
         }
     }
 
@@ -155,8 +158,10 @@ impl Recorder {
         };
         let device = self.devices.entry(id.to_string()).or_default();
         device.readings.push_back((now, publisher.to_string()));
-        device.battery = reading["battery"].as_f64();
-        device.battery_low = reading["battery_low"].as_bool();
+        // The simulator's low voltages would show as a problem on the page.
+        let simulated = self.simulated.iter().any(|s| s == id);
+        device.battery = reading["battery"].as_f64().filter(|_| !simulated);
+        device.battery_low = reading["battery_low"].as_bool().filter(|_| !simulated);
     }
 
     /// Drops the readings and devices that are too old. A device with a name
@@ -271,6 +276,19 @@ mod tests {
         assert_eq!(d["battery_low"], false);
         assert_eq!(state["since"], T0);
         assert_eq!(state["written"], T0 + 600);
+    }
+
+    #[test]
+    fn leaves_out_a_simulated_battery() {
+        let mut r = Recorder::new("ruuvi2mqtt", T0);
+        r.simulated.push(TAG.into());
+        let low = reading(HOST1).replace(r#""battery_low":false"#, r#""battery_low":true"#);
+        r.on_message(T0, &format!("ruuvi2mqtt/{TAG}"), low.as_bytes(), false);
+        let state = r.state(T0 + 60);
+        let d = &state["devices"][TAG];
+        assert_eq!(d["last"], T0);
+        assert_eq!(d["battery"], Value::Null);
+        assert_eq!(d["battery_low"], Value::Null);
     }
 
     #[test]

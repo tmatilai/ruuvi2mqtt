@@ -3,7 +3,7 @@
 Two independent Rust crates that read the tags' BLE advertisements and publish
 their readings to MQTT. They share no code, only the `ruuvi-sensor-protocol`
 dependency. Two test bed crates: `checker/` checks the app and the ESP32 boards,
-and `air-simulator/` advertises like a Ruuvi Air.
+and `air-simulator/` advertises like a Ruuvi Air and a RuuviTag.
 
 ## App (repository root)
 
@@ -60,11 +60,11 @@ the time, tells the runs which tags to expect and how often they come, and
 writes the test bed's status page. Its `site` mode prints how well each
 publisher hears each tag, on any broker. See `checker/README.md`.
 
-`src/payload.rs` and `src/diagnostics.rs` mirror the app's and the firmware's
-payloads, so update them when the payloads change. The checks, the recorder's
-state and the site table are kept apart from MQTT, so that unit tests run them.
-Text from the broker goes through `printable` before it is printed, so that it
-can't add lines to the report.
+`src/payload.rs`, `src/simulated.rs` and `src/diagnostics.rs` mirror the app's
+and the firmware's payloads, so update them when the payloads change. The
+checks, the recorder's state and the site table are kept apart from MQTT, so
+that unit tests run them. Text from the broker goes through `printable` before
+it is printed, so that it can't add lines to the report.
 
 Commands: `cargo test -p ruuvi2mqtt-checker`; `make lint` and `make test` cover
 it.

@@ -1,14 +1,16 @@
-//! Runs a Ruuvi Air's advertising sets, as the README lists them.
+//! Runs the advertising sets of a Ruuvi Air and a `RuuviTag`, as the README
+//! lists them.
 
 use std::{thread, time::Duration};
 
 use air_simulator::{
-    Reading, Sets, extended_adv_data, format_mac, legacy_adv_data, name, parse_mac, static_random,
+    SEQUENCES, Sets, extended_adv_data, format_mac, legacy_adv_data, name, parse_mac,
+    ruuvitag_adv_data, ruuvitag_mac, static_random,
 };
 use anyhow::{Context, Result, bail};
 use esp_idf_svc::sys;
 use esp32_nimble::{
-    BLEAddress, BLEAddressType, BLEDevice, BLEExtAdvertisement,
+    BLEAddress, BLEAddressType, BLEDevice, BLEExtAdvertisement, BLEExtAdvertising,
     enums::{PrimPhy, SecPhy},
 };
 use log::{info, warn};
@@ -19,11 +21,14 @@ mod led;
 const LEGACY: u8 = 0;
 const EXTENDED: u8 = 1;
 const CODED: u8 = 2;
+const RUUVITAG: u8 = 3;
 
 /// The Air's advertising intervals, in 0.625 ms units: 211.25–318.75 ms,
 /// and 800–1000 ms on the Coded PHY.
 const INTERVAL: (u32, u32) = (338, 510);
 const CODED_INTERVAL: (u32, u32) = (1280, 1600);
+/// The `RuuviTag`'s advertising interval, in the same units: 1285 ms.
+const RUUVITAG_INTERVAL: (u32, u32) = (2056, 2056);
 
 const PERIOD: Duration = Duration::from_secs(1);
 
@@ -42,24 +47,17 @@ fn main() -> Result<()> {
         None => Sets::ALL,
     };
     let address = BLEAddress::from_be_bytes(mac, BLEAddressType::Random);
+    let tag_mac = ruuvitag_mac(mac);
 
     let device = BLEDevice::take();
-    let reading = Reading::simulated(0);
+    let mut sequence: u32 = 0;
     let mut running = Sets::NONE;
     {
         let mut advertising = device.get_advertising().lock();
 
         if sets.legacy {
-            let mut adv = BLEExtAdvertisement::new(PrimPhy::Phy1M, SecPhy::Phy1M);
-            adv.legacy_advertising(true);
-            adv.scannable(true);
-            configure(&mut adv, &address, INTERVAL);
-            advertising.set_instance_data(LEGACY, &mut adv)?;
-            let mut response = BLEExtAdvertisement::new(PrimPhy::Phy1M, SecPhy::Phy1M);
-            response.name(&name(&mac));
-            advertising.set_scan_response_data(LEGACY, &response)?;
-            set_data(LEGACY, &legacy_adv_data(&reading, &mac))?;
-            advertising.start(LEGACY)?;
+            let data = legacy_adv_data(sequence, &mac);
+            start_legacy(&mut advertising, LEGACY, &mac, INTERVAL, &data)?;
             running.legacy = true;
         }
 
@@ -67,7 +65,7 @@ fn main() -> Result<()> {
             let mut adv = BLEExtAdvertisement::new(PrimPhy::Phy1M, SecPhy::Phy2M);
             configure(&mut adv, &address, INTERVAL);
             advertising.set_instance_data(EXTENDED, &mut adv)?;
-            set_data(EXTENDED, &extended_adv_data(&reading, &mac))?;
+            set_data(EXTENDED, &extended_adv_data(sequence, &mac))?;
             advertising.start(EXTENDED)?;
             running.extended = true;
         }
@@ -79,26 +77,42 @@ fn main() -> Result<()> {
             let started = advertising
                 .set_instance_data(CODED, &mut adv)
                 .map_err(anyhow::Error::from)
-                .and_then(|()| set_data(CODED, &extended_adv_data(&reading, &mac)))
+                .and_then(|()| set_data(CODED, &extended_adv_data(sequence, &mac)))
                 .and_then(|()| advertising.start(CODED).map_err(anyhow::Error::from));
             match started {
                 Ok(()) => running.coded = true,
                 Err(e) => warn!("No Coded PHY advertising: {e:#}"),
             }
         }
-    }
-    info!(
-        "Advertising as {} ({}): {running:?}",
-        format_mac(&mac),
-        name(&mac)
-    );
 
-    let mut sequence: u32 = 0;
+        if sets.ruuvitag {
+            let data = ruuvitag_adv_data(sequence, &tag_mac);
+            start_legacy(
+                &mut advertising,
+                RUUVITAG,
+                &tag_mac,
+                RUUVITAG_INTERVAL,
+                &data,
+            )?;
+            running.ruuvitag = true;
+        }
+    }
+    info!("Advertising sets: {running:?}");
+    if running.legacy || running.extended || running.coded {
+        info!("Advertising as {} ({}): air", format_mac(&mac), name(&mac));
+    }
+    if running.ruuvitag {
+        info!(
+            "Advertising as {} ({}): ruuvitag",
+            format_mac(&tag_mac),
+            name(&tag_mac)
+        );
+    }
+
     loop {
         thread::sleep(PERIOD);
-        sequence = (sequence + 1) & 0x00FF_FFFF;
-        let reading = Reading::simulated(sequence);
-        if let Err(e) = update(running, &reading, &mac) {
+        sequence = (sequence + 1) % SEQUENCES;
+        if let Err(e) = update(running, sequence, &mac, &tag_mac) {
             warn!("Updating sequence {sequence} failed: {e:#}");
         }
         if sequence % 60 == 0 {
@@ -107,8 +121,30 @@ fn main() -> Result<()> {
     }
 }
 
-/// Settings all three sets share. The Air's extended set is connectable,
-/// but the simulator has nothing to connect to.
+/// Starts a legacy set with the name in its scan response.
+fn start_legacy(
+    advertising: &mut BLEExtAdvertising,
+    instance: u8,
+    mac: &[u8; 6],
+    interval: (u32, u32),
+    data: &[u8],
+) -> Result<()> {
+    let mut adv = BLEExtAdvertisement::new(PrimPhy::Phy1M, SecPhy::Phy1M);
+    adv.legacy_advertising(true);
+    adv.scannable(true);
+    let address = BLEAddress::from_be_bytes(*mac, BLEAddressType::Random);
+    configure(&mut adv, &address, interval);
+    advertising.set_instance_data(instance, &mut adv)?;
+    let mut response = BLEExtAdvertisement::new(PrimPhy::Phy1M, SecPhy::Phy1M);
+    response.name(&name(mac));
+    advertising.set_scan_response_data(instance, &response)?;
+    set_data(instance, data)?;
+    advertising.start(instance)?;
+    Ok(())
+}
+
+/// Settings all sets share. The Air's extended set is connectable, but the
+/// simulator has nothing to connect to.
 fn configure(adv: &mut BLEExtAdvertisement, address: &BLEAddress, interval: (u32, u32)) {
     adv.address(address);
     adv.connectable(false);
@@ -116,16 +152,19 @@ fn configure(adv: &mut BLEExtAdvertisement, address: &BLEAddress, interval: (u32
     adv.max_interval(interval.1);
 }
 
-fn update(running: Sets, reading: &Reading, mac: &[u8; 6]) -> Result<()> {
+fn update(running: Sets, sequence: u32, mac: &[u8; 6], tag_mac: &[u8; 6]) -> Result<()> {
     if running.legacy {
-        set_data(LEGACY, &legacy_adv_data(reading, mac))?;
+        set_data(LEGACY, &legacy_adv_data(sequence, mac))?;
     }
-    let extended = extended_adv_data(reading, mac);
+    let extended = extended_adv_data(sequence, mac);
     if running.extended {
         set_data(EXTENDED, &extended)?;
     }
     if running.coded {
         set_data(CODED, &extended)?;
+    }
+    if running.ruuvitag {
+        set_data(RUUVITAG, &ruuvitag_adv_data(sequence, tag_mac))?;
     }
     Ok(())
 }
