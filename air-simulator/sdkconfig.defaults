@@ -1,10 +1,10 @@
 CONFIG_BT_ENABLED=y
 CONFIG_BT_NIMBLE_ENABLED=y
 CONFIG_BT_NIMBLE_EXT_ADV=y
-# One advertising instance per set (legacy, extended, coded). Both the
+# One advertising instance per set (legacy, extended, coded, ruuvitag). Both the
 # host and the controller count instances beyond the first.
-CONFIG_BT_NIMBLE_MAX_EXT_ADV_INSTANCES=2
-CONFIG_BT_LE_MAX_EXT_ADV_INSTANCES=2
+CONFIG_BT_NIMBLE_MAX_EXT_ADV_INSTANCES=3
+CONFIG_BT_LE_MAX_EXT_ADV_INSTANCES=3
 # The chips' maximum transmit power, to reach scanners through walls. The
 # C5 and C6 have the first option, the C3 and S3 the second.
 CONFIG_BT_LE_DFT_TX_POWER_LEVEL_P20=y

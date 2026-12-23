@@ -102,7 +102,7 @@ build: ## Build the firmware (release)
 	$(CARGO) build --release --target $(TARGET)
 
 .PHONY: flash
-flash: build ## Build and flash the firmware (`make flash log` to see its address)
+flash: build ## Build and flash the firmware (`make flash log` to see its addresses)
 	espflash flash --non-interactive $(CARGO_TARGET_DIR)/$(TARGET)/release/air-simulator
 
 .PHONY: monitor

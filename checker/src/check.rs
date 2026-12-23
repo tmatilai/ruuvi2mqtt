@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use crate::diagnostics::{self, Diagnostics};
 use crate::payload::{self, Model, Reading, printable};
+use crate::simulated;
 use crate::time;
 use crate::topic::Topic;
 
@@ -33,6 +34,8 @@ pub struct Config {
     /// Which of the tags are Ruuvi Airs. Any other device is validated as a
     /// tag.
     pub airs: Vec<String>,
+    /// Which devices the Air simulator advertises.
+    pub simulated: Vec<String>,
     /// The tags' longest gap before the watch, from the recorder. A tag gets
     /// twice its gap for its first reading and its gaps, if that is longer.
     pub gaps: BTreeMap<String, Duration>,
@@ -215,6 +218,8 @@ impl Watch {
     ) -> Option<String> {
         let result = if retained {
             Err("retained".to_string())
+        } else if self.config.simulated.iter().any(|s| s == id) {
+            simulated::validate_reading(payload, self.config.model(id))
         } else {
             payload::validate_reading(payload, self.config.model(id))
         };

@@ -9,6 +9,7 @@ mod history;
 mod mqtt;
 mod payload;
 mod record;
+mod simulated;
 mod site;
 mod stats;
 mod time;
@@ -140,6 +141,7 @@ async fn site(options: &SiteOptions) -> Result<String> {
 
 async fn record(options: &RecordOptions) -> Result<Infallible> {
     let (mut recorder, mut break_from) = load_state(options)?;
+    recorder.simulated.clone_from(&options.simulated);
     let mut session = Session::new(&options.broker, &options.client_id)?;
     let mut connected = false;
     let mut next_write = Instant::now() + WRITE_INTERVAL;

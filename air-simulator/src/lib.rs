@@ -1,8 +1,16 @@
-//! A Ruuvi Air's advertisements: data formats 6 and E1, and the advertising
-//! data around them. No ESP-IDF here, so the tests run on the host.
+//! The simulated advertisements: a Ruuvi Air's data formats 6 and E1, a
+//! `RuuviTag`'s data format 5, and the advertising data around them. No ESP-IDF
+//! here, so the tests run on the host.
 //!
 //! Layouts: <https://docs.ruuvi.com/communication/bluetooth-advertisements>.
-//! The advertising data mirrors the Air firmware's `src/ble_adv.c`.
+//! The encoding follows Ruuvi's encoder,
+//! <https://github.com/ruuvi/ruuvi.endpoints.c>, and not the decoder that the
+//! app uses: a bug copied from the decoder would go unnoticed.
+//! The Air's advertising data mirrors its firmware's `src/ble_adv.c`.
+
+pub mod cases;
+
+use cases::{AIR_CASES, Air, CASES, RUUVITAG_CASES, RuuviTag};
 
 const MANUFACTURER_ID: [u8; 2] = 0x0499_u16.to_le_bytes();
 const SERVICE_UUID: [u8; 2] = 0xFC98_u16.to_le_bytes();
@@ -14,82 +22,51 @@ const AD_MANUFACTURER_DATA: u8 = 0xFF;
 const FLAGS_GENERAL_NO_BREDR: u8 = 0x06;
 
 const FLAG_CALIBRATING: u8 = 0x01;
-// Bit 0 of the VOC and `NOx` indexes, as `re_encode_u9` in
-// <https://github.com/ruuvi/ruuvi.endpoints.c> encodes them.
+// Bit 0 of the VOC and `NOx` indexes, as `re_encode_u9` in Ruuvi's encoder
+// encodes them.
 const FLAG_VOC_BIT0: u8 = 0x40;
 const FLAG_NOX_BIT0: u8 = 0x80;
 
-/// One sample.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Reading {
-    /// In °C.
-    pub temperature: f64,
-    /// In %.
-    pub humidity: f64,
-    /// In Pa.
-    pub pressure: u32,
-    /// In µg/m³.
-    pub pm1: f64,
-    pub pm2_5: f64,
-    pub pm4: f64,
-    pub pm10: f64,
-    /// In ppm.
-    pub co2: u16,
-    /// Sensirion index, 1–500.
-    pub voc: u16,
-    pub nox: u16,
-    /// In lx.
-    pub luminosity: f64,
-    /// 24 bits in E1; format 6 sends the low byte.
-    pub sequence: u32,
-    pub calibrating: bool,
+/// The number of valid sequence numbers in E1: `0xFFFFFF` is "not available".
+pub const SEQUENCES: u32 = 0x00FF_FFFF;
+/// The same in data format 5.
+const SEQUENCES_FORMAT_5: u32 = 0xFFFF;
+
+/// The acceleration in mg, and the movement counter, of Ruuvi's valid test
+/// vector of data format 5.
+const ACCELERATION: [i16; 3] = [4, -4, 1036];
+const MOVEMENTS: u8 = 66;
+
+fn case<T: Copy>(cases: &[T; CASES], sequence: u32) -> T {
+    cases[sequence as usize % CASES]
 }
 
-impl Reading {
-    /// The values of the Air firmware's mock build (`src/sensors.c`), with a
-    /// temperature that climbs 0.05 °C per sample and wraps each minute, so
-    /// consecutive readings differ.
+impl Air {
     #[must_use]
-    pub fn simulated(sequence: u32) -> Self {
-        let sequence = sequence & 0x00FF_FFFF;
-        Self {
-            temperature: 21.0 + f64::from(sequence % 60) * 0.05,
-            humidity: 45.0,
-            pressure: 101_325,
-            pm1: 11.0,
-            pm2_5: 11.4,
-            pm4: 11.5,
-            pm10: 11.6,
-            co2: 886,
-            voc: 160,
-            nox: 10,
-            luminosity: 79.4,
-            sequence,
-            calibrating: false,
-        }
+    pub fn at(sequence: u32) -> Self {
+        case(&AIR_CASES, sequence)
     }
 
-    /// Format 6, after the manufacturer ID: 20 bytes.
+    /// Format 6, after the manufacturer ID: 20 bytes. It has only the low byte
+    /// of the sequence number.
     #[must_use]
-    pub fn format6(&self, mac: &[u8; 6]) -> [u8; 20] {
+    pub fn format6(&self, sequence: u32, mac: &[u8; 6]) -> [u8; 20] {
         let mut b = [0; 20];
         b[0] = 0x06;
         self.write_climate(&mut b[1..7]);
         b[7..9].copy_from_slice(&pm(self.pm2_5));
-        b[9..11].copy_from_slice(&self.co2.to_be_bytes());
-        b[11] = index_byte(self.voc);
-        b[12] = index_byte(self.nox);
+        b[9..11].copy_from_slice(&co2(self.co2));
         b[13] = luminosity_code(self.luminosity);
         // b[14] is reserved.
-        b[15] = low_byte(self.sequence);
-        b[16] = self.flags();
+        b[15] = low_byte(sequence);
+        [b[11], b[12], b[16]] = self.indexes_and_flags();
         b[17..20].copy_from_slice(&mac[3..]);
         b
     }
 
     /// Format E1, after the manufacturer ID: 40 bytes.
     #[must_use]
-    pub fn e1(&self, mac: &[u8; 6]) -> [u8; 40] {
+    pub fn e1(&self, sequence: u32, mac: &[u8; 6]) -> [u8; 40] {
         let mut b = [0; 40];
         b[0] = 0xE1;
         self.write_climate(&mut b[1..7]);
@@ -97,13 +74,12 @@ impl Reading {
         b[9..11].copy_from_slice(&pm(self.pm2_5));
         b[11..13].copy_from_slice(&pm(self.pm4));
         b[13..15].copy_from_slice(&pm(self.pm10));
-        b[15..17].copy_from_slice(&self.co2.to_be_bytes());
-        b[17] = index_byte(self.voc);
-        b[18] = index_byte(self.nox);
-        b[19..22].copy_from_slice(&u24(scale(self.luminosity, 100.0)));
+        b[15..17].copy_from_slice(&co2(self.co2));
+        let luminosity = code(self.luminosity, 0.0, 144_284.0, 100.0, 0x00FF_FFFF);
+        b[19..22].copy_from_slice(&u24(luminosity));
         // b[22..25] is reserved.
-        b[25..28].copy_from_slice(&u24(self.sequence));
-        b[28] = self.flags();
+        b[25..28].copy_from_slice(&u24(sequence));
+        [b[17], b[18], b[28]] = self.indexes_and_flags();
         // b[29..34] is reserved.
         b[34..40].copy_from_slice(mac);
         b
@@ -111,49 +87,83 @@ impl Reading {
 
     /// Temperature, humidity and pressure, the same in both formats.
     fn write_climate(&self, b: &mut [u8]) {
-        #[expect(clippy::cast_possible_truncation, reason = "within ±163 °C")]
-        let temperature = (self.temperature * 200.0).round() as i16;
-        b[0..2].copy_from_slice(&temperature.to_be_bytes());
-        b[2..4].copy_from_slice(&u16_scaled(self.humidity, 400.0));
-        let pressure = u16::try_from(self.pressure.saturating_sub(50_000)).unwrap_or(u16::MAX - 1);
-        b[4..6].copy_from_slice(&pressure.to_be_bytes());
+        b[0..2].copy_from_slice(&temperature(self.temperature));
+        b[2..4].copy_from_slice(&u16_code(self.humidity, 0.0, 100.0, 400.0));
+        b[4..6].copy_from_slice(&pressure(self.pressure));
     }
 
-    fn flags(&self) -> u8 {
+    /// Returns the VOC byte, the `NOx` byte and the flags byte. The first two
+    /// have bits 8–1 of the indexes, and the flags have bit 0 of each.
+    fn indexes_and_flags(&self) -> [u8; 3] {
+        let voc = code(self.voc, 0.0, 500.0, 1.0, 0x1FF);
+        let nox = code(self.nox, 0.0, 500.0, 1.0, 0x1FF);
         let mut flags = 0;
         if self.calibrating {
             flags |= FLAG_CALIBRATING;
         }
-        if self.voc & 1 != 0 {
+        if voc & 1 != 0 {
             flags |= FLAG_VOC_BIT0;
         }
-        if self.nox & 1 != 0 {
+        if nox & 1 != 0 {
             flags |= FLAG_NOX_BIT0;
         }
-        flags
+        [low_byte(voc >> 1), low_byte(nox >> 1), flags]
     }
 }
 
-/// The legacy advertising data: flags, the Ruuvi service UUID, and format 6.
-/// 31 bytes, the legacy maximum.
+impl RuuviTag {
+    #[must_use]
+    pub fn at(sequence: u32) -> Self {
+        case(&RUUVITAG_CASES, sequence)
+    }
+
+    /// Format 5, after the manufacturer ID: 24 bytes.
+    #[must_use]
+    pub fn format5(&self, sequence: u32, mac: &[u8; 6]) -> [u8; 24] {
+        let mut b = [0; 24];
+        b[0] = 0x05;
+        b[1..3].copy_from_slice(&temperature(self.temperature));
+        b[3..5].copy_from_slice(&u16_code(self.humidity, 0.0, 163.835, 400.0));
+        b[5..7].copy_from_slice(&pressure(self.pressure));
+        b[7..13].copy_from_slice(ACCELERATION.map(i16::to_be_bytes).as_flattened());
+        let battery = code(self.battery, 1.6, 3.646, 1000.0, 0x7FF);
+        let tx_power = code(self.tx_power, -40.0, 20.0, 0.5, 0x1F);
+        b[13..15].copy_from_slice(&low_u16(battery << 5 | tx_power));
+        b[15] = MOVEMENTS;
+        b[16..18].copy_from_slice(&low_u16(sequence % SEQUENCES_FORMAT_5));
+        b[18..24].copy_from_slice(mac);
+        b
+    }
+}
+
+/// The Air's legacy advertising data: flags, the Ruuvi service UUID, and
+/// format 6. 31 bytes, the legacy maximum.
 #[must_use]
-pub fn legacy_adv_data(reading: &Reading, mac: &[u8; 6]) -> Vec<u8> {
+pub fn legacy_adv_data(sequence: u32, mac: &[u8; 6]) -> Vec<u8> {
     let mut data = vec![2, AD_FLAGS, FLAGS_GENERAL_NO_BREDR];
     push_uuid(&mut data);
-    push_manufacturer_data(&mut data, &reading.format6(mac));
+    push_manufacturer_data(&mut data, &Air::at(sequence).format6(sequence, mac));
     data
 }
 
-/// The extended advertising data: E1, then the Ruuvi service UUID.
+/// The Air's extended advertising data: E1, then the Ruuvi service UUID.
 #[must_use]
-pub fn extended_adv_data(reading: &Reading, mac: &[u8; 6]) -> Vec<u8> {
+pub fn extended_adv_data(sequence: u32, mac: &[u8; 6]) -> Vec<u8> {
     let mut data = Vec::with_capacity(48);
-    push_manufacturer_data(&mut data, &reading.e1(mac));
+    push_manufacturer_data(&mut data, &Air::at(sequence).e1(sequence, mac));
     push_uuid(&mut data);
     data
 }
 
-/// The name in the legacy scan response, from the last two MAC bytes.
+/// The `RuuviTag`'s advertising data: flags and format 5. 31 bytes.
+#[must_use]
+pub fn ruuvitag_adv_data(sequence: u32, mac: &[u8; 6]) -> Vec<u8> {
+    let mut data = vec![2, AD_FLAGS, FLAGS_GENERAL_NO_BREDR];
+    push_manufacturer_data(&mut data, &RuuviTag::at(sequence).format5(sequence, mac));
+    data
+}
+
+/// The name in a legacy scan response, from the last two MAC bytes.
 #[must_use]
 pub fn name(mac: &[u8; 6]) -> String {
     format!("Ruuvi {:02X}{:02X}", mac[4], mac[5])
@@ -171,54 +181,67 @@ fn push_manufacturer_data(data: &mut Vec<u8>, payload: &[u8]) {
     data.extend(payload);
 }
 
+/// Encodes a value as the number of `1 / ratio` steps from `min`, after
+/// clipping it to `min`–`max`.
+fn code(value: Option<f64>, min: f64, max: f64, ratio: f64, not_available: u32) -> u32 {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "clipped to at least min"
+    )]
+    value.map_or(not_available, |v| {
+        ((v.clamp(min, max) - min) * ratio).round() as u32
+    })
+}
+
+fn u16_code(value: Option<f64>, min: f64, max: f64, ratio: f64) -> [u8; 2] {
+    low_u16(code(value, min, max, ratio, 0xFFFF))
+}
+
+fn temperature(value: Option<f64>) -> [u8; 2] {
+    #[expect(clippy::cast_possible_truncation, reason = "clipped")]
+    let code = value.map_or(i16::MIN, |v| {
+        (v.clamp(-163.835, 163.835) * 200.0).round() as i16
+    });
+    code.to_be_bytes()
+}
+
+fn pressure(value: Option<f64>) -> [u8; 2] {
+    u16_code(value, 50_000.0, 115_534.0, 1.0)
+}
+
+fn pm(value: Option<f64>) -> [u8; 2] {
+    u16_code(value, 0.0, 6553.4, 10.0)
+}
+
+fn co2(value: Option<f64>) -> [u8; 2] {
+    u16_code(value, 0.0, 65_534.0, 1.0)
+}
+
 /// Format 6's luminosity: a log scale from 0 to 65535 lx in 254 steps.
-fn luminosity_code(lux: f64) -> u8 {
-    let code = ((lux.max(0.0) + 1.0).ln() * 254.0 / 65536_f64.ln()).round();
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "clamped"
-    )]
-    let code = code.min(254.0) as u8;
-    code
+fn luminosity_code(lux: Option<f64>) -> u8 {
+    let log = lux.map(|lux| lux.clamp(0.0, 65_535.0).ln_1p());
+    let max = 65_536_f64.ln();
+    low_byte(code(log, 0.0, max, 254.0 / max, 0xFF))
 }
 
-/// PM in 0.1 µg/m³.
-fn pm(value: f64) -> [u8; 2] {
-    u16_scaled(value, 10.0)
+fn low_byte(value: u32) -> u8 {
+    value.to_le_bytes()[0]
 }
 
-fn u16_scaled(value: f64, factor: f64) -> [u8; 2] {
-    let value = u16::try_from(scale(value, factor)).unwrap_or(u16::MAX - 1);
-    value.to_be_bytes()
-}
-
-fn scale(value: f64, factor: f64) -> u32 {
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "clamped"
-    )]
-    let value = (value * factor).round().clamp(0.0, f64::from(u32::MAX)) as u32;
-    value
-}
-
-fn u24(value: u32) -> [u8; 3] {
-    let [_, b @ ..] = value.min(0x00FF_FFFE).to_be_bytes();
+fn low_u16(value: u32) -> [u8; 2] {
+    let [_, _, b @ ..] = value.to_be_bytes();
     b
 }
 
-fn low_byte(value: impl Into<u32>) -> u8 {
-    value.into().to_le_bytes()[0]
-}
-
-/// Returns bits 8–1 of a VOC or `NOx` index.
-fn index_byte(index: u16) -> u8 {
-    low_byte(index >> 1)
+fn u24(value: u32) -> [u8; 3] {
+    let [_, b @ ..] = value.to_be_bytes();
+    b
 }
 
 /// Which advertising sets to run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(clippy::struct_excessive_bools, reason = "one per set")]
 pub struct Sets {
     /// Format 6, legacy, on the 1M PHY.
     pub legacy: bool,
@@ -226,6 +249,8 @@ pub struct Sets {
     pub extended: bool,
     /// E1, extended, on the Coded PHY.
     pub coded: bool,
+    /// Format 5, legacy, on the 1M PHY, from an address of its own.
+    pub ruuvitag: bool,
 }
 
 impl Sets {
@@ -233,14 +258,17 @@ impl Sets {
         legacy: true,
         extended: true,
         coded: true,
+        ruuvitag: true,
     };
     pub const NONE: Self = Self {
         legacy: false,
         extended: false,
         coded: false,
+        ruuvitag: false,
     };
 
-    /// Parses a comma-separated list of `legacy`, `extended` and `coded`.
+    /// Parses a comma-separated list of `legacy`, `extended`, `coded` and
+    /// `ruuvitag`.
     ///
     /// # Errors
     ///
@@ -252,6 +280,7 @@ impl Sets {
                 "legacy" => sets.legacy = true,
                 "extended" => sets.extended = true,
                 "coded" => sets.coded = true,
+                "ruuvitag" => sets.ruuvitag = true,
                 _ => return Err(format!("unknown advertising set {name:?}")),
             }
         }
@@ -291,6 +320,15 @@ pub fn parse_mac(text: &str) -> Result<[u8; 6], String> {
 pub fn static_random(mut mac: [u8; 6]) -> [u8; 6] {
     mac[0] |= 0xC0;
     mac
+}
+
+/// Returns the `RuuviTag`'s address: the Air's, with the last byte one higher.
+/// The app's configuration has one `model` per address, so the Air and the
+/// `RuuviTag` need different addresses.
+#[must_use]
+pub fn ruuvitag_mac(mut air: [u8; 6]) -> [u8; 6] {
+    air[5] = air[5].wrapping_add(1);
+    air
 }
 
 #[must_use]
@@ -348,30 +386,34 @@ pub fn parse_color(text: &str) -> Result<u32, String> {
 mod tests {
     use super::*;
     use ruuvi_sensor_protocol::{
-        CarbonDioxide, Humidity, Luminosity, MacAddress, MeasurementSequenceNumber, NitrogenOxides,
-        ParticulateMatter, Pressure, SensorValues, Temperature, VolatileOrganicCompounds,
+        BatteryPotential, Calibration, CarbonDioxide, Humidity, Luminosity, MacAddress,
+        MeasurementSequenceNumber, NitrogenOxides, ParticulateMatter, Pressure, SensorValues,
+        Temperature, TransmitterPower, VolatileOrganicCompounds,
     };
 
     const MAC: [u8; 6] = [0xCB, 0xB8, 0x33, 0x4C, 0x88, 0x4F];
 
     /// The values of the specs' valid test vectors.
-    fn spec_reading() -> Reading {
-        Reading {
-            temperature: 29.5,
-            humidity: 55.3,
-            pressure: 101_102,
-            pm1: 10.1,
-            pm2_5: 11.2,
-            pm4: 121.3,
-            pm10: 455.4,
-            co2: 201,
-            voc: 20,
-            nox: 4,
-            luminosity: 13_027.0,
-            sequence: 0x00DE_CDEE,
-            calibrating: true,
-        }
-    }
+    const SPEC: Air = Air {
+        temperature: Some(29.5),
+        humidity: Some(55.3),
+        pressure: Some(101_102.0),
+        pm1: Some(10.1),
+        pm2_5: Some(11.2),
+        pm4: Some(121.3),
+        pm10: Some(455.4),
+        co2: Some(201.0),
+        voc: Some(20.0),
+        nox: Some(4.0),
+        luminosity: Some(13_027.0),
+        calibrating: true,
+    };
+
+    const AIR_NOT_AVAILABLE: Air = Air {
+        pm1: None,
+        calibrating: false,
+        ..AIR_CASES[12]
+    };
 
     fn decode(adv_data: &[u8]) -> SensorValues {
         // Find the manufacturer data AD structure.
@@ -394,98 +436,237 @@ mod tests {
             0xCA, 0x00, 0xC9, 0x0A, 0x02, 0x13, 0xE0, 0xAC, 0x00, 0x00, 0x00, 0xDE, 0xCD, 0xEE,
             0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xCB, 0xB8, 0x33, 0x4C, 0x88, 0x4F,
         ];
-        assert_eq!(spec_reading().e1(&MAC), expected);
+        assert_eq!(SPEC.e1(0x00DE_CDEE, &MAC), expected);
     }
 
     #[test]
     fn format6_matches_the_spec_vector() {
-        let reading = Reading {
-            voc: 10,
-            nox: 2,
-            luminosity: 13_026.67,
-            sequence: 0xCD,
+        let air = Air {
+            voc: Some(10.0),
+            nox: Some(2.0),
+            luminosity: Some(13_026.67),
             calibrating: false,
-            ..spec_reading()
+            ..SPEC
         };
         let expected = [
             0x06, 0x17, 0x0C, 0x56, 0x68, 0xC7, 0x9E, 0x00, 0x70, 0x00, 0xC9, 0x05, 0x01, 0xD9,
             0x00, 0xCD, 0x00, 0x4C, 0x88, 0x4F,
         ];
-        assert_eq!(reading.format6(&MAC), expected);
+        assert_eq!(air.format6(0xCD, &MAC), expected);
     }
 
-    /// Returns the VOC byte, the `NOx` byte and the flags of a reading's E1
-    /// and format 6 payloads.
-    fn index_bytes(reading: &Reading) -> [[u8; 3]; 2] {
-        let e1 = reading.e1(&MAC);
-        let format6 = reading.format6(&MAC);
-        [
-            [e1[17], e1[18], e1[28]],
-            [format6[11], format6[12], format6[16]],
-        ]
+    // The minimum, maximum and "not available" vectors are from the tests of
+    // Ruuvi's encoder. Their address is replaced with `MAC`, and format 5's
+    // acceleration and movement counter with `ACCELERATION` and `MOVEMENTS`.
+    // The sound levels and the button and clock flags are 0, as the simulator
+    // doesn't send them.
+
+    #[test]
+    fn e1_matches_ruuvis_encoder() {
+        #[rustfmt::skip]
+        let min = [
+            0xE1, 0x80, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xCB, 0xB8, 0x33, 0x4C, 0x88, 0x4F,
+        ];
+        #[rustfmt::skip]
+        let max = [
+            0xE1, 0x7F, 0xFF, 0x9C, 0x40, 0xFF, 0xFE, 0xFF, 0xFE, 0xFF, 0xFE, 0xFF, 0xFE, 0xFF,
+            0xFE, 0xFF, 0xFE, 0xFA, 0xFA, 0xDC, 0x28, 0xF0, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFE,
+            0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xCB, 0xB8, 0x33, 0x4C, 0x88, 0x4F,
+        ];
+        #[rustfmt::skip]
+        let not_available = [
+            0xE1, 0x80, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+            0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF,
+            0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0xCB, 0xB8, 0x33, 0x4C, 0x88, 0x4F,
+        ];
+        assert_eq!(AIR_CASES[1].e1(0, &MAC), min);
+        assert_eq!(AIR_CASES[2].e1(SEQUENCES - 1, &MAC), max);
+        assert_eq!(AIR_NOT_AVAILABLE.e1(SEQUENCES, &MAC), not_available);
+    }
+
+    #[test]
+    fn format6_matches_ruuvis_encoder() {
+        #[rustfmt::skip]
+        let min = [
+            0x06, 0x80, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x4C, 0x88, 0x4F,
+        ];
+        #[rustfmt::skip]
+        let max = [
+            0x06, 0x7F, 0xFF, 0x9C, 0x40, 0xFF, 0xFE, 0xFF, 0xFE, 0xFF, 0xFE, 0xFA, 0xFA, 0xFE,
+            0x00, 0xFF, 0x01, 0x4C, 0x88, 0x4F,
+        ];
+        #[rustfmt::skip]
+        let not_available = [
+            0x06, 0x80, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+            0x00, 0xFF, 0xC0, 0x4C, 0x88, 0x4F,
+        ];
+        assert_eq!(AIR_CASES[1].format6(0, &MAC), min);
+        assert_eq!(AIR_CASES[2].format6(0xFF, &MAC), max);
+        assert_eq!(AIR_NOT_AVAILABLE.format6(0xFF, &MAC), not_available);
+    }
+
+    #[test]
+    fn format5_matches_ruuvis_encoder() {
+        #[rustfmt::skip]
+        let valid = [
+            0x05, 0x12, 0xFC, 0x53, 0x94, 0xC3, 0x7C, 0x00, 0x04, 0xFF, 0xFC, 0x04, 0x0C, 0xAC,
+            0x36, 0x42, 0x00, 0xCD, 0xCB, 0xB8, 0x33, 0x4C, 0x88, 0x4F,
+        ];
+        #[rustfmt::skip]
+        let min = [
+            0x05, 0x80, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0xFF, 0xFC, 0x04, 0x0C, 0x00,
+            0x00, 0x42, 0x00, 0x00, 0xCB, 0xB8, 0x33, 0x4C, 0x88, 0x4F,
+        ];
+        #[rustfmt::skip]
+        let max = [
+            0x05, 0x7F, 0xFF, 0xFF, 0xFE, 0xFF, 0xFE, 0x00, 0x04, 0xFF, 0xFC, 0x04, 0x0C, 0xFF,
+            0xDE, 0x42, 0xFF, 0xFE, 0xCB, 0xB8, 0x33, 0x4C, 0x88, 0x4F,
+        ];
+        #[rustfmt::skip]
+        let not_available = [
+            0x05, 0x80, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x04, 0xFF, 0xFC, 0x04, 0x0C, 0xFF,
+            0xFF, 0x42, 0x00, 0x00, 0xCB, 0xB8, 0x33, 0x4C, 0x88, 0x4F,
+        ];
+        assert_eq!(RUUVITAG_CASES[0].format5(205, &MAC), valid);
+        assert_eq!(RUUVITAG_CASES[1].format5(0, &MAC), min);
+        assert_eq!(RUUVITAG_CASES[2].format5(0xFFFE, &MAC), max);
+        // The sequence number skips its own "not available", 0xFFFF.
+        assert_eq!(RUUVITAG_CASES[12].format5(0xFFFF, &MAC), not_available);
     }
 
     #[test]
     fn index_bit_0_goes_to_the_flags() {
         for (voc, nox, calibrating, bytes) in [
-            (101, 1, true, [0x32, 0x00, 0xC1]),
-            (70, 1, false, [0x23, 0x00, 0x80]),
-            (500, 300, false, [0xFA, 0x96, 0x00]),
+            (101.0, 1.0, true, [0x32, 0x00, 0xC1]),
+            (70.0, 1.0, false, [0x23, 0x00, 0x80]),
+            (500.0, 300.0, false, [0xFA, 0x96, 0x00]),
         ] {
-            let reading = Reading {
-                voc,
-                nox,
+            let air = Air {
+                voc: Some(voc),
+                nox: Some(nox),
                 calibrating,
-                ..spec_reading()
+                ..SPEC
             };
-            assert_eq!(index_bytes(&reading), [bytes; 2], "{voc} {nox}");
-            for values in [
-                decode(&legacy_adv_data(&reading, &MAC)),
-                decode(&extended_adv_data(&reading, &MAC)),
-            ] {
-                assert_eq!(values.voc_index(), Some(voc));
-                assert_eq!(values.nox_index(), Some(nox));
+            let e1 = air.e1(0, &MAC);
+            assert_eq!([e1[17], e1[18], e1[28]], bytes, "{voc} {nox}");
+            let format6 = air.format6(0, &MAC);
+            assert_eq!([format6[11], format6[12], format6[16]], bytes);
+        }
+    }
+
+    /// Converts a value to the decoder's integer unit.
+    fn units(value: Option<f64>, per_unit: f64) -> Option<i64> {
+        #[expect(clippy::cast_possible_truncation, reason = "small")]
+        value.map(|v| (v * per_unit).round() as i64)
+    }
+
+    /// Asserts the decoded temperature, humidity and pressure, which every
+    /// format has.
+    fn assert_climate(
+        values: &SensorValues,
+        [temperature, humidity, pressure]: [Option<f64>; 3],
+        context: &str,
+    ) {
+        assert_eq!(
+            [
+                values.temperature_as_millicelsius().map(i64::from),
+                values.humidity_as_ppm().map(i64::from),
+                values.pressure_as_pascals().map(i64::from),
+            ],
+            [
+                units(temperature, 1000.0),
+                units(humidity, 10_000.0),
+                units(pressure, 1.0),
+            ],
+            "{context}"
+        );
+    }
+
+    #[test]
+    fn air_cases_decode() {
+        for sequence in (0..).take(CASES) {
+            let air = Air::at(sequence);
+            let legacy = legacy_adv_data(sequence, &MAC);
+            let extended = extended_adv_data(sequence, &MAC);
+            assert_eq!(legacy.len(), 31);
+            assert_eq!(extended.len(), 48);
+            let e1 = decode(&extended);
+            let f6 = decode(&legacy);
+
+            for (format, values) in [("E1", &e1), ("6", &f6)] {
+                let context = format!("case {sequence}, format {format}");
+                let climate = [air.temperature, air.humidity, air.pressure];
+                assert_climate(values, climate, &context);
+                assert_eq!(
+                    [
+                        values.pm2_5_as_nanograms_per_cubic_meter().map(i64::from),
+                        values.carbon_dioxide_as_ppm().map(i64::from),
+                        values.voc_index().map(i64::from),
+                        values.nox_index().map(i64::from),
+                    ],
+                    [
+                        units(air.pm2_5, 1000.0),
+                        units(air.co2, 1.0),
+                        units(air.voc, 1.0),
+                        units(air.nox, 1.0),
+                    ],
+                    "{context}"
+                );
+                assert_eq!(values.calibration_in_progress(), Some(air.calibrating));
+                assert_eq!(values.measurement_sequence_number(), Some(sequence));
+            }
+            assert_eq!(
+                [
+                    e1.pm1_0_as_nanograms_per_cubic_meter().map(i64::from),
+                    e1.pm4_0_as_nanograms_per_cubic_meter().map(i64::from),
+                    e1.pm10_0_as_nanograms_per_cubic_meter().map(i64::from),
+                    e1.luminosity_as_millilux().map(i64::from),
+                ],
+                [
+                    units(air.pm1, 1000.0),
+                    units(air.pm4, 1000.0),
+                    units(air.pm10, 1000.0),
+                    units(air.luminosity, 1000.0),
+                ],
+                "case {sequence}"
+            );
+            assert_eq!(e1.mac_address(), Some(MAC));
+            assert_eq!(f6.mac_address(), Some([0, 0, 0, 0x4C, 0x88, 0x4F]));
+            // Format 6's steps are 4.5 % apart, and end at 65535 lx.
+            match (f6.luminosity_as_millilux(), air.luminosity) {
+                (Some(decoded), Some(lux)) => {
+                    let ratio = (f64::from(decoded) / 1000.0 + 1.0) / (lux.min(65_535.0) + 1.0);
+                    assert!((0.977..1.023).contains(&ratio), "case {sequence}: {ratio}");
+                }
+                (decoded, lux) => assert_eq!((decoded, lux), (None, None), "case {sequence}"),
             }
         }
     }
 
     #[test]
-    fn simulated_readings_decode() {
-        let reading = Reading::simulated(0x0123_4567);
-        let legacy = legacy_adv_data(&reading, &MAC);
-        let extended = extended_adv_data(&reading, &MAC);
-        assert_eq!(legacy.len(), 31);
-        assert_eq!(extended.len(), 48);
-
-        let e1 = decode(&extended);
-        assert_eq!(e1.temperature_as_millicelsius(), Some(22_350));
-        assert_eq!(e1.humidity_as_ppm(), Some(450_000));
-        assert_eq!(e1.pressure_as_pascals(), Some(101_325));
-        assert_eq!(e1.pm1_0_as_nanograms_per_cubic_meter(), Some(11_000));
-        assert_eq!(e1.pm2_5_as_nanograms_per_cubic_meter(), Some(11_400));
-        assert_eq!(e1.pm4_0_as_nanograms_per_cubic_meter(), Some(11_500));
-        assert_eq!(e1.pm10_0_as_nanograms_per_cubic_meter(), Some(11_600));
-        assert_eq!(e1.carbon_dioxide_as_ppm(), Some(886));
-        assert_eq!(e1.voc_index(), Some(160));
-        assert_eq!(e1.nox_index(), Some(10));
-        assert_eq!(e1.luminosity_as_millilux(), Some(79_400));
-        assert_eq!(e1.measurement_sequence_number(), Some(0x23_4567));
-        assert_eq!(e1.mac_address(), Some(MAC));
-
-        let f6 = decode(&legacy);
-        assert_eq!(f6.temperature_as_millicelsius(), Some(22_350));
-        assert_eq!(f6.pm2_5_as_nanograms_per_cubic_meter(), Some(11_400));
-        assert_eq!(f6.measurement_sequence_number(), Some(0x67));
-        assert_eq!(f6.mac_address(), Some([0, 0, 0, 0x4C, 0x88, 0x4F]));
-        // The log scale's nearest step to 79.4 lx.
-        let lux = f6.luminosity_as_millilux().unwrap();
-        assert!((74_000..=85_000).contains(&lux), "{lux}");
-    }
-
-    #[test]
-    fn temperature_wraps_each_minute() {
-        assert!((Reading::simulated(59).temperature - 23.95).abs() < 1e-9);
-        assert!((Reading::simulated(60).temperature - 21.0).abs() < 1e-9);
+    fn ruuvitag_cases_decode() {
+        for sequence in (0..).take(CASES) {
+            let tag = RuuviTag::at(sequence);
+            let data = ruuvitag_adv_data(sequence, &MAC);
+            assert_eq!(data.len(), 31);
+            let values = decode(&data);
+            let context = format!("case {sequence}");
+            let climate = [tag.temperature, tag.humidity, tag.pressure];
+            assert_climate(&values, climate, &context);
+            assert_eq!(
+                [
+                    values.battery_potential_as_millivolts().map(i64::from),
+                    values.tx_power_as_dbm().map(i64::from),
+                ],
+                [units(tag.battery, 1000.0), units(tag.tx_power, 1.0)],
+                "{context}"
+            );
+            assert_eq!(values.measurement_sequence_number(), Some(sequence));
+            assert_eq!(values.mac_address(), Some(MAC));
+        }
     }
 
     #[test]
@@ -495,13 +676,14 @@ mod tests {
 
     #[test]
     fn parses_sets() {
-        assert_eq!(Sets::parse("legacy,extended,coded"), Ok(Sets::ALL));
+        assert_eq!(Sets::parse("legacy,extended,coded,ruuvitag"), Ok(Sets::ALL));
         assert_eq!(
             Sets::parse(" extended "),
             Ok(Sets {
                 legacy: false,
                 extended: true,
-                coded: false
+                coded: false,
+                ruuvitag: false,
             })
         );
         assert!(Sets::parse("").is_err());

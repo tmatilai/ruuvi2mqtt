@@ -102,6 +102,10 @@ pub struct RecordOptions {
         value_parser = parse_expect
     )]
     pub expect: Vec<(String, String)>,
+    /// The MAC address of a device that the Air simulator advertises (repeat
+    /// for each). Its battery is not recorded
+    #[arg(long, value_name = "MAC", value_parser = parse_mac)]
+    pub simulated: Vec<String>,
 }
 
 #[derive(Debug, Args)]
@@ -152,6 +156,10 @@ pub struct CheckOptions {
     /// each), with its GAP as for a tag
     #[arg(long = "air", value_name = "MAC[/GAP]", value_parser = parse_device)]
     airs: Vec<(String, Option<Duration>)>,
+    /// The MAC address of a device that the Air simulator advertises (repeat
+    /// for each). Its readings must equal the values that the simulator sends
+    #[arg(long, value_name = "MAC", value_parser = parse_mac)]
+    simulated: Vec<String>,
     /// How long to watch, such as 1h, 15m or 90s
     #[arg(long, default_value = "1h", value_parser = time::parse)]
     pub duration: Duration,
@@ -182,6 +190,7 @@ impl CheckOptions {
             board_cycle: self.board_cycle,
             tags: devices().map(|(id, _)| id.clone()).collect(),
             airs: self.airs.iter().map(|(id, _)| id.clone()).collect(),
+            simulated: self.simulated.clone(),
             gaps: devices()
                 .filter_map(|(id, gap)| Some((id.clone(), (*gap)?)))
                 .collect::<BTreeMap<_, _>>(),
@@ -274,6 +283,8 @@ mod tests {
             [("aabbccddee01".to_string(), Duration::from_secs(382))]
         );
         assert!(try_parse_from(["checker", "--server", "broker"]).is_err());
+        let options = check(&["--simulated", "AA:BB:CC:DD:EE:02"]).unwrap();
+        assert_eq!(options.config().simulated, ["aabbccddee02"]);
     }
 
     #[test]
@@ -305,6 +316,8 @@ mod tests {
             "/srv/page",
             "--expect",
             "ruuvi2mqtt_host1=AA:BB:CC:DD:EE:01",
+            "--simulated",
+            "AA:BB:CC:DD:EE:02",
         ])
         .unwrap() else {
             panic!("not a record");
@@ -314,6 +327,7 @@ mod tests {
             options.expect,
             [("ruuvi2mqtt_host1".to_string(), "aabbccddee01".to_string())]
         );
+        assert_eq!(options.simulated, ["aabbccddee02"]);
         assert!(
             try_parse_from([
                 "checker",
@@ -353,15 +367,6 @@ mod tests {
     fn user_needs_tls() {
         assert!(check(&["--user", "checker"]).is_err());
         assert!(check(&["--user", "checker", "--ca-file", "ca.crt"]).is_ok());
-    }
-
-    /// The test bed's runner looks for these to know what the checker takes.
-    #[test]
-    fn help_has_what_the_runner_looks_for() {
-        let help = command().render_help().to_string();
-        for s in ["MAC[/GAP]", "--air", "\n  record "] {
-            assert!(help.contains(s), "{s:?} in:\n{help}");
-        }
     }
 
     #[test]

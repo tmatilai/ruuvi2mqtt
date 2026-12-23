@@ -23,6 +23,9 @@ checks that:
 - The readings have values in their valid ranges. A RuuviTag's readings have a
   battery and no air quality values. An Air's have a calibration flag and no
   battery or TX power. Tags not given are checked as RuuviTags.
+- Each reading of a simulated device (`--simulated <MAC>`) equals one of the
+  [Air simulator](../air-simulator/README.md#values)'s cases. The valid ranges
+  don't apply to it.
 - Each reading's `publisher` is one of the instances or one of the boards.
 - At most `--max-duplicates` (10 %) of a tag's readings are duplicates, which
   come less than 90 % of `--throttle` after the previous one. Two instances with
@@ -96,7 +99,8 @@ topic's ID:
 - `max_gap`: the longest time in seconds without a reading in the last hour,
   until now.
 - `publishers`: the number of readings in the last hour, by publisher.
-- `battery` and `battery_low`: from the last reading.
+- `battery` and `battery_low`: from the last reading, or `null` for a
+  `--simulated` device.
 - `readings`: the last hour's readings, `[<time>, <publisher>]`, and at least
   the last one.
 

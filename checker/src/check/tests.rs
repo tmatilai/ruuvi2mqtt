@@ -16,6 +16,7 @@ fn watch() -> Watch {
         board_cycle: Duration::from_secs(67),
         tags: vec![TAG.into()],
         airs: Vec::new(),
+        simulated: Vec::new(),
         gaps: BTreeMap::new(),
         first_reading: Duration::from_mins(5),
         max_gap: Duration::from_mins(10),
@@ -388,6 +389,23 @@ fn healthy_air_passes() {
             .text
             .contains(", from ruuvi2mqtt_host2 15, discovery 6/6\n")
     );
+}
+
+#[test]
+fn simulated_readings_must_equal_a_case() {
+    let mut w = watch();
+    w.config.simulated.push(TAG.into());
+    no_readings(&mut w, 1);
+    let topic = format!("ruuvi2mqtt/{TAG}");
+    // The minimums, out of the sensors' ranges.
+    let minimums = format!(
+        r#"{{"temperature":-163.835,"humidity":0.0,"pressure":500.0,"battery":1.6,"battery_low":true,"tx_power":-40,"publisher":"{HOST1}"}}"#
+    );
+    w.on_message(secs(1), &topic, minimums.as_bytes(), false);
+    // In the ranges, but not a case.
+    w.on_message(secs(61), &topic, reading(HOST1).as_bytes(), false);
+    assert_eq!(w.tags[TAG].readings.len(), 1);
+    assert_eq!(w.invalid_readings.count, 1);
 }
 
 #[test]
