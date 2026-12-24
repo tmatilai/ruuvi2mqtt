@@ -470,15 +470,14 @@ dependencies = [
 
 [[package]]
 name = "embuild"
-version = "0.33.7"
+version = "0.33.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d3d38b7fdeae35a794042462bcde6996bb159a5ba5be78fa3cd8e6d7c85c1056"
+checksum = "77e14dea7cf61a9cfd954ef031c707f682a994f5fd797a1e5ec3e3350f4a54c2"
 dependencies = [
  "anyhow",
  "bindgen",
  "bitflags 1.3.2",
  "cmake",
- "filetime",
  "globwalk",
  "home",
  "log",
@@ -632,16 +631,6 @@ name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
-
-[[package]]
-name = "filetime"
-version = "0.2.30"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e1255e7a9f1902190d4c10a75f2f7f495d3d3ce13e9ba26e6c48683a0f4dbed7"
-dependencies = [
- "cfg-if",
- "libc",
-]
 
 [[package]]
 name = "find-msvc-tools"

@@ -41,7 +41,7 @@ esp-idf-svc = "=0.54.2"
 esp32-nimble = "=0.14.0"
 
 [build-dependencies]
-embuild = { version = "=0.33.7", features = ["espidf"] }
+embuild = { version = "=0.33.8", features = ["espidf"] }
 
 # Components of the ESP Component Registry. Exact versions, so that a commit
 # always builds the same firmware: the component manager's lock files are not
