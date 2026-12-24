@@ -152,8 +152,9 @@ A tag's own problems are left to its own alerts, such as Home Assistant's for
 the same tags.
 
 The runner writes `runs.json`, newest first. `maintenance` and `pin` are text or
-`null`, `kind` is `run` or `check` (the daily check), `started` is UTC, and
-`faults` are the test bed's own. A `log` must be in `runs/`.
+`null`. `kind` is `run`, `check` (the daily check) or `fault-test`, which
+injects faults and checks the recovery. `started` is UTC. `faults` are the test
+bed's own failures, not the injected faults. A `log` must be in `runs/`.
 
 ```json
 {

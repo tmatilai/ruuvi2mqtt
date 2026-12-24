@@ -268,8 +268,10 @@ fn runs_section(out: &mut String, runs: &Result<Option<Value>, String>) {
         let started = started.get(..16).unwrap_or(started).replace('T', " ");
         let sha = text("sha");
         let mut what = format!("{} ({})", text("ref"), sha.get(..7).unwrap_or(sha));
-        if text("kind") == "check" {
-            what.insert_str(0, "daily check of ");
+        match text("kind") {
+            "check" => what.insert_str(0, "daily check of "),
+            "fault-test" => what.insert_str(0, "fault test of "),
+            _ => {}
         }
         let result = text("result");
         let dot = match result {
@@ -712,6 +714,8 @@ mod tests {
                  "summary": "6 tags, test bed faults: 2", "started": "2026-11-06T02:00:01Z",
                  "faults": ["Cellar silent for 15 minutes", "<x> restarted"],
                  "log": "runs/20261106T020001Z-canary.log"},
+                {"kind": "fault-test", "ref": "main", "sha": "6534f11d0c2e", "result": "running",
+                 "started": "2026-11-06T01:00:00Z"},
                 {"kind": "run", "ref": "my-branch", "sha": "1234567890ab", "result": "failure",
                  "summary": "a <script>", "started": "2026-11-05T21:00:00Z",
                  "log": "../etc/passwd"},
@@ -726,6 +730,7 @@ mod tests {
             "<p>Pinned to my-branch.</p>",
             "<li>🔴 not heard: Attic &lt;b&gt; <small>for 0:00</small></li>",
             "<td>2026-11-06 02:00</td><td>daily check of main (6534f11)</td><td>🟢 success</td>",
+            "<td>2026-11-06 01:00</td><td>fault test of main (6534f11)</td><td>running</td>",
             "<td class=\"wrap\">6 tags, test bed faults: 2<br>🟡 Cellar silent for 15 minutes\
              <br>🟡 &lt;x&gt; restarted</td>",
             "<a href=\"runs/20261106T020001Z-canary.log\">log</a>",
