@@ -5,6 +5,7 @@
 #### Features
 
 - Add `firmware.publish_releases` to publish the ESP32 firmware's releases to the broker.
+- Log a warning if a device's `model` doesn't match its readings.
 
 ### ruuvi2mqtt-esp32
 

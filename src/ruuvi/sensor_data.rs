@@ -7,7 +7,9 @@ use ruuvi_sensor_protocol::{
     VolatileOrganicCompounds,
 };
 
+use crate::config::Model;
 use crate::ruuvi::BDAddr;
+use crate::ruuvi::formats::{FORMAT_6, FORMAT_E1};
 
 #[derive(Debug)]
 pub struct SensorData {
@@ -28,6 +30,13 @@ impl SensorData {
             format: payload[0],
             rssi,
             values,
+        }
+    }
+
+    pub fn model(&self) -> Model {
+        match self.format {
+            FORMAT_6 | FORMAT_E1 => Model::Air,
+            _ => Model::Tag,
         }
     }
 
@@ -143,6 +152,7 @@ mod tests {
     use ruuvi_sensor_protocol::SensorValues;
 
     use super::{SensorData, iaqs};
+    use crate::config::Model;
     use crate::ruuvi::BDAddr;
 
     /// Builds a `SensorData` from optional temperature (millicelsius) and battery (millivolts)
@@ -268,6 +278,14 @@ mod tests {
         assert_eq!(iaqs(11.2, 201), 81);
         assert_eq!(iaqs(11.4, 886), 69);
         assert_eq!(iaqs(100.0, 5000), 0);
+    }
+
+    #[test]
+    fn model_from_the_format() {
+        assert_eq!(decode(&e1(0, 0, 0)).model(), Model::Air);
+        assert_eq!(decode(&format_6(0, 0, 0)).model(), Model::Air);
+        assert_eq!(make_sensor(Some(20_000), Some(3000)).model(), Model::Tag);
+        assert_eq!(decode(&[3; 14]).model(), Model::Tag);
     }
 
     #[test]

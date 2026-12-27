@@ -392,6 +392,60 @@ fn healthy_air_passes() {
 }
 
 #[test]
+fn unexpected_air_passes() {
+    let mut w = watch();
+    healthy(&mut w, 15);
+    let topic = format!("ruuvi2mqtt/{AIR}");
+    for reading in [air_reading(HOST1), air_reading_e1(HOST2)] {
+        w.on_message(secs(100), &topic, reading.as_bytes(), false);
+    }
+    let report = w.finish(Duration::from_mins(15));
+    assert_eq!(report.failures, Vec::<String>::new(), "{}", report.text);
+    assert!(report.text.contains("c4d2a1b3e5f6: 2 readings"));
+}
+
+#[test]
+fn invalid_readings_of_an_unexpected_air_fail() {
+    let mut w = watch();
+    healthy(&mut w, 15);
+    let topic = format!("ruuvi2mqtt/{AIR}");
+    for (from, to, err) in [
+        ("55.3", "155.3", "humidity 155.3 out of range"),
+        (r#""battery":null"#, r#""battery":2.9"#, "battery: 2.9"),
+    ] {
+        let bad = air_reading(HOST1).replace(from, to);
+        assert_eq!(
+            w.on_message(secs(100), &topic, bad.as_bytes(), false),
+            Some(format!("+1:40 c4d2a1b3e5f6: {err}"))
+        );
+    }
+    let report = w.finish(Duration::from_mins(15));
+    assert_eq!(report.summary, "FAIL: 2 invalid readings");
+}
+
+#[test]
+fn expected_tag_with_air_readings_fails() {
+    let mut w = watch();
+    healthy(&mut w, 15);
+    let topic = format!("ruuvi2mqtt/{TAG}");
+    w.on_message(secs(100), &topic, air_reading(HOST1).as_bytes(), false);
+    let report = w.finish(Duration::from_mins(15));
+    assert_eq!(report.summary, "FAIL: 1 invalid readings");
+}
+
+#[test]
+fn unexpected_simulated_air_must_equal_a_case() {
+    let mut w = watch();
+    w.config.simulated.push(AIR.into());
+    let topic = format!("ruuvi2mqtt/{AIR}");
+    let case = format!(r#"{{"calibrating":true,"publisher":"{HOST1}"}}"#);
+    w.on_message(secs(1), &topic, case.as_bytes(), false);
+    w.on_message(secs(61), &topic, air_reading(HOST1).as_bytes(), false);
+    assert_eq!(w.tags[AIR].readings.len(), 1);
+    assert_eq!(w.invalid_readings.count, 1);
+}
+
+#[test]
 fn simulated_readings_must_equal_a_case() {
     let mut w = watch();
     w.config.simulated.push(TAG.into());
