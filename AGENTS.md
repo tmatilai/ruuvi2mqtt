@@ -32,9 +32,9 @@ a flash partition of its own, see `ruuvi2mqtt-esp32/README.md`.
 The bin, `src/main.rs` and the modules it declares, runs on the board. Every
 module of it uses esp-idf-svc, so an update to that touches the whole firmware.
 `src/lib.rs` declares the pure-Rust modules. esp-idf-svc and esp32-nimble are
-espidf-only dependencies, so the lib's unit tests run on the host with stable
-Rust (`--target host-tuple`). The bin has `test = false`. Logic that needs no
-ESP-IDF goes in the lib, where it can be tested.
+espidf-only dependencies, so the lib's unit tests run on the host with the app's
+Rust version (`--target host-tuple`). The bin has `test = false`. Logic that
+needs no ESP-IDF goes in the lib, where it can be tested.
 
 `boards.sh` finds the attached boards and their serial ports for the Makefile,
 from macOS `ioreg` or Linux udev.

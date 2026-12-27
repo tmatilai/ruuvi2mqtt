@@ -34,6 +34,8 @@ cross: $(ARCHS) ## Build all non-local architectures
 # The same version as CI, so local builds use the release builds' images.
 # renovate: datasource=crate depName=cross
 CROSS_VERSION := 0.2.5
+# cross can't install it on macOS, where rustup requires --force-non-host.
+CROSS_TOOLCHAIN = $(shell awk -F'"' '/^channel/ { print $$2 }' rust-toolchain.toml)-x86_64-unknown-linux-gnu
 
 # renovate: datasource=npm depName=prettier
 PRETTIER_VERSION := 3.10.3
@@ -69,6 +71,7 @@ setup: ## Install the tools for the app and the ESP32 firmware
 
 .PHONY: $(ARCHS)
 $(ARCHS): ## Build for the specified architecture
+	rustup toolchain install $(CROSS_TOOLCHAIN) --profile minimal --force-non-host --no-self-update
 	cross build --target $(TARGET_ARCH_$@)
 
 .PHONY: .complete

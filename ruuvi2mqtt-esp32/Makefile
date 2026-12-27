@@ -118,8 +118,8 @@ export CARGO_WORKSPACE_DIR ?= $(CURDIR)
 CARGO := cargo $(TOOLCHAIN)
 
 # The lib holds the pure-Rust modules. ESP-IDF is an espidf-only dependency,
-# so the lib builds and tests on the host with stable Rust.
-HOST_CARGO := cargo +stable
+# so the lib builds and tests on the host.
+HOST_CARGO := cargo +$(shell awk -F'"' '/^channel/ { print $$2 }' ../rust-toolchain.toml)
 HOST_TARGET := --target host-tuple
 
 Q = $(if $(filter 1,$(V)),,@)
