@@ -32,4 +32,4 @@ esp32-nimble = "=0.14.0"
 ruuvi-sensor-protocol = "=0.7.1"
 
 [build-dependencies]
-embuild = { version = "=0.33.7", features = ["espidf"] }
+embuild = { version = "=0.33.8", features = ["espidf"] }
