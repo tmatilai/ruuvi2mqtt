@@ -13,6 +13,9 @@
   // Keep in sync with global-min-publish-age in .cargo/config.toml.
   minimumReleaseAge: '3 days',
 
+  // Adds the RustSec advisories to GitHub's.
+  osvVulnerabilityAlerts: true,
+
   // Refresh transitive deps in every Cargo.lock.
   lockFileMaintenance: {
     enabled: true,
@@ -37,23 +40,15 @@
       versioning: 'semver',
     },
     {
+      // The app, the checker and the ESP32 crates share dependencies.
       matchManagers: ['cargo'],
-      // The checker pins the same versions as the app
-      matchFileNames: ['Cargo.toml', 'checker/Cargo.toml'],
       matchUpdateTypes: ['minor', 'patch'],
-      groupName: 'App crates',
-    },
-    {
-      matchManagers: ['cargo'],
-      // The Air simulator pins the same versions as the firmware
-      matchFileNames: ['air-simulator/Cargo.toml', 'ruuvi2mqtt-esp32/Cargo.toml'],
-      matchUpdateTypes: ['minor', 'patch'],
-      groupName: 'ESP32 crates',
+      groupName: 'Crates',
     },
     {
       matchManagers: ['github-actions'],
       matchUpdateTypes: ['minor', 'patch', 'digest', 'pinDigest'],
-      groupName: 'GitHub Actions',
+      groupName: 'CI and tools',
     },
     {
       // The tools pinned in the Makefiles and in the workflows' `cargo install`
@@ -62,7 +57,7 @@
       matchManagers: ['custom.regex'],
       matchDepNames: ['!espup', '!esp-rs/rust-build', '!espressif/esp-idf'],
       matchUpdateTypes: ['minor', 'patch'],
-      groupName: 'Tools',
+      groupName: 'CI and tools',
     },
     {
       // Major updates may break. Label them for the Claude review in CI.
@@ -129,10 +124,18 @@
       allowedVersions: '<1.2.0',
     },
     {
+      // Its own PR, as new lints can need code changes.
+      matchManagers: ['rust-toolchain'],
+      matchFileNames: ['rust-toolchain.toml'],
+      groupName: 'Rust',
+      addLabels: ['breaking-risk'],
+    },
+    {
       // The pinned ESP32 nightly. Its own PR, so a broken nightly blocks
       // nothing else.
       matchManagers: ['rust-toolchain'],
-      groupName: null,
+      matchFileNames: ['air-simulator/rust-toolchain.toml', 'ruuvi2mqtt-esp32/rust-toolchain.toml'],
+      groupName: 'ESP32 nightly Rust',
       addLabels: ['breaking-risk'],
     },
     {
