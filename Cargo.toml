@@ -22,7 +22,7 @@ strip = true
 
 [dependencies]
 anyhow = "=1.0.105"
-btleplug = "=0.13.6"
+btleplug = "=0.13.7"
 clap = { version = "=4.6.10", features = ["derive", "env", "wrap_help"] }
 derive_more = { version = "=2.1.1", features = ["debug"] }
 env_logger = "=0.11.13"
@@ -40,7 +40,7 @@ sha2 = "=0.11.3"
 # Only for the hostname. The default gpu feature calls statx, which the glibc
 # in the cross images lacks.
 sysinfo = { version = "=0.40.5", default-features = false, features = ["system"] }
-tokio = { version = "=1.54.2", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "=1.55.0", features = ["macros", "rt-multi-thread", "sync", "time"] }
 # The `rustls` feature uses aws-lc-rs, as rumqttc does. The release downloads
 # need no `gzip`.
 ureq = { version = "=3.6.0", default-features = false, features = ["rustls"] }
