@@ -299,46 +299,6 @@ pub fn diagnostics_topic(config: &config::Mqtt) -> String {
     format!("{}/diagnostics/{}", config.base_topic, config.client_id)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn credentials() {
-        for (user, password, expected) in [
-            (None, None, None),
-            (Some("user"), None, Some(("user", ""))),
-            (Some("user"), Some("secret"), Some(("user", "secret"))),
-            (Some("user"), Some(""), Some(("user", ""))),
-            (Some(""), None, None),
-        ] {
-            let mut config: config::Mqtt = serde_norway::from_str("server: localhost").unwrap();
-            config.user = user.map(str::to_owned);
-            config.password = password.map(str::to_owned);
-            let login = Mqtt::options(&config).unwrap().credentials();
-            assert_eq!(
-                login
-                    .as_ref()
-                    .map(|login| (login.username.as_str(), login.password.as_str())),
-                expected
-            );
-        }
-    }
-
-    #[test]
-    fn password_requires_username() {
-        for user in [None, Some("")] {
-            let mut config: config::Mqtt =
-                serde_norway::from_str("server: localhost\npassword: secret").unwrap();
-            config.user = user.map(str::to_owned);
-            assert_eq!(
-                Mqtt::options(&config).unwrap_err().to_string(),
-                "MQTT username not specified"
-            );
-        }
-    }
-}
-
 #[derive(Debug)]
 struct NoVerifier;
 
@@ -452,6 +412,46 @@ impl EventLoop {
     async fn send_event(&self, event: Event) {
         if let Err(err) = self.tx.send(event).await {
             log::error!("Failed to send event: {err}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn credentials() {
+        for (user, password, expected) in [
+            (None, None, None),
+            (Some("user"), None, Some(("user", ""))),
+            (Some("user"), Some("secret"), Some(("user", "secret"))),
+            (Some("user"), Some(""), Some(("user", ""))),
+            (Some(""), None, None),
+        ] {
+            let mut config: config::Mqtt = serde_norway::from_str("server: localhost").unwrap();
+            config.user = user.map(str::to_owned);
+            config.password = password.map(str::to_owned);
+            let login = Mqtt::options(&config).unwrap().credentials();
+            assert_eq!(
+                login
+                    .as_ref()
+                    .map(|login| (login.username.as_str(), login.password.as_str())),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn password_requires_username() {
+        for user in [None, Some("")] {
+            let mut config: config::Mqtt =
+                serde_norway::from_str("server: localhost\npassword: secret").unwrap();
+            config.user = user.map(str::to_owned);
+            assert_eq!(
+                Mqtt::options(&config).unwrap_err().to_string(),
+                "MQTT username not specified"
+            );
         }
     }
 }
