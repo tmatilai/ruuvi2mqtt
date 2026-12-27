@@ -92,6 +92,14 @@ pub struct Reading {
     pub e1: bool,
 }
 
+/// Returns the reading's model. Only an Air's readings have a calibration flag.
+pub fn reading_model(payload: &[u8]) -> Model {
+    match serde_json::from_slice::<Value>(payload) {
+        Ok(reading) if reading["calibrating"].is_boolean() => Model::Air,
+        _ => Model::Tag,
+    }
+}
+
 pub fn validate_reading(payload: &[u8], model: Model) -> Result<Reading, String> {
     let reading: Value =
         serde_json::from_slice(payload).map_err(|err| format!("not JSON: {err}"))?;

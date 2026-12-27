@@ -9,6 +9,8 @@ mod homeassistant;
 mod mqtt;
 mod ruuvi;
 
+use std::collections::HashSet;
+
 use anyhow::{Result, bail};
 use tokio::sync::mpsc;
 
@@ -54,6 +56,7 @@ async fn main() -> Result<()> {
 
     let mut devices = Devices::new(&config.devices, config.mqtt.throttle);
     let mut formats = FormatFilter::default();
+    let mut wrong_models = HashSet::new();
 
     let (tx, mut rx) = mpsc::channel(32);
     let mut mqtt = Mqtt::init(tx.clone(), &config.mqtt, &config.firmware)?;
@@ -103,6 +106,12 @@ async fn main() -> Result<()> {
                     log::debug!("Dropped format 6 after E1: [{}]", sensor.bdaddr);
                     continue;
                 }
+                if let Some(device) = devices.get(&sensor.bdaddr)
+                    && device.model != sensor.model()
+                    && wrong_models.insert(sensor.bdaddr)
+                {
+                    warn_wrong_model(device, &sensor);
+                }
                 let result = devices.try_publish(&sensor.bdaddr);
                 let device_name = devices.get(&sensor.bdaddr).map(|d| d.name.as_str());
                 match result {
@@ -137,6 +146,15 @@ async fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn warn_wrong_model(device: &config::Device, sensor: &ruuvi::SensorData) {
+    log::warn!(
+        "The `model` of '{}' [{}] doesn't match its readings: set `model: {}`",
+        device.name,
+        sensor.bdaddr,
+        sensor.model(),
+    );
 }
 
 fn init_logger(log_level: log::LevelFilter) {

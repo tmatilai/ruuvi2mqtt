@@ -75,7 +75,8 @@ gh release verify v<version> --repo tmatilai/ruuvi2mqtt
 
 ### Ruuvi Air
 
-Set `model: air` on the Air's device for the Air's Home Assistant sensors.
+Set `model: air` on the Air's device for the Air's Home Assistant sensors. The
+app logs a warning if a device's `model` doesn't match its readings.
 
 The Air advertises two data formats. E1 has PM1, PM2.5, PM4 and PM10, and needs
 a Bluetooth 5 adapter that scans for extended advertisements, which not every

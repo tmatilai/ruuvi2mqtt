@@ -22,7 +22,8 @@ checks that:
   that comes rarely doesn't fail.
 - The readings have values in their valid ranges. A RuuviTag's readings have a
   battery and no air quality values. An Air's have a calibration flag and no
-  battery or TX power. Tags not given are checked as RuuviTags.
+  battery or TX power. A tag not given with `--tag` or `--air` is checked as an
+  Air if its reading has a calibration flag.
 - Each reading of a simulated device (`--simulated <MAC>`) equals one of the
   [Air simulator](../air-simulator/README.md#values)'s cases. The valid ranges
   don't apply to it.

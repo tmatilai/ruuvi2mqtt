@@ -2,7 +2,7 @@
 
 use std::{
     collections::HashMap,
-    env, fs,
+    env, fmt, fs,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -115,6 +115,15 @@ pub enum Model {
 
 impl Model {
     pub const ALL: [Self; 2] = [Self::Tag, Self::Air];
+}
+
+impl fmt::Display for Model {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(match self {
+            Self::Tag => "tag",
+            Self::Air => "air",
+        })
+    }
 }
 
 #[derive(Debug, Parser)]

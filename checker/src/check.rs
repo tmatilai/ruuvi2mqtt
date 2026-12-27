@@ -31,8 +31,7 @@ pub struct Config {
     /// The tags that must be published, as in their topics (lowercase hex),
     /// the Airs included.
     pub tags: Vec<String>,
-    /// Which of the tags are Ruuvi Airs. Any other device is validated as a
-    /// tag.
+    /// Which of the tags are Ruuvi Airs.
     pub airs: Vec<String>,
     /// Which devices the Air simulator advertises.
     pub simulated: Vec<String>,
@@ -216,12 +215,17 @@ impl Watch {
         payload: &[u8],
         retained: bool,
     ) -> Option<String> {
+        let model = if self.config.tags.iter().any(|t| t == id) {
+            self.config.model(id)
+        } else {
+            payload::reading_model(payload)
+        };
         let result = if retained {
             Err("retained".to_string())
         } else if self.config.simulated.iter().any(|s| s == id) {
-            simulated::validate_reading(payload, self.config.model(id))
+            simulated::validate_reading(payload, model)
         } else {
-            payload::validate_reading(payload, self.config.model(id))
+            payload::validate_reading(payload, model)
         };
         match result {
             Ok(Reading { publisher, e1 }) => {
