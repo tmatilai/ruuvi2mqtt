@@ -26,10 +26,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup | Rust
-        uses: dtolnay/rust-toolchain@d1031067263f94b142dd6c0ce24c5eb9d02d52a0
-        with:
-          toolchain: stable
-          components: rustfmt
+        run: rustup toolchain install
 
       - name: Run fmt
         run: cargo fmt --all -- --check
@@ -62,10 +59,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup | Rust
-        uses: dtolnay/rust-toolchain@d1031067263f94b142dd6c0ce24c5eb9d02d52a0
-        with:
-          toolchain: stable
-          components: clippy
+        run: rustup toolchain install
 
       - name: Setup | Cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -85,7 +79,11 @@ jobs:
           persist-credentials: false
 
       - name: Setup | Rust
-        run: cd ruuvi2mqtt-esp32 && rustup toolchain install
+        run: |
+          cd ruuvi2mqtt-esp32
+          rustup toolchain install
+          # Also for the steps that run in the repository root.
+          echo "RUSTUP_TOOLCHAIN=$(rustup show active-toolchain | cut -d' ' -f1)" >> "$GITHUB_ENV"
 
       - name: Setup | ldproxy
         run: cargo install --locked ldproxy@0.3.5
@@ -115,10 +113,10 @@ jobs:
           persist-credentials: false
 
       - name: Setup | Rust
-        uses: dtolnay/rust-toolchain@d1031067263f94b142dd6c0ce24c5eb9d02d52a0
-        with:
-          toolchain: stable
-          components: clippy
+        run: |
+          rustup toolchain install
+          # Overrides the ESP32 crates' nightly.
+          echo "RUSTUP_TOOLCHAIN=$(rustup show active-toolchain | cut -d' ' -f1)" >> "$GITHUB_ENV"
 
       - name: Setup | Cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -129,13 +127,13 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Run clippy (host tests)
-        run: cd ruuvi2mqtt-esp32 && cargo +stable clippy --locked --target host-tuple --lib --tests --bin ruuvi2mqtt-config -- -D clippy::all -W clippy::pedantic
+        run: cd ruuvi2mqtt-esp32 && cargo clippy --locked --target host-tuple --lib --tests --bin ruuvi2mqtt-config -- -D clippy::all -W clippy::pedantic
 
       - name: Run tests
         run: make -C ruuvi2mqtt-esp32 test
 
       - name: Run clippy (Air simulator host tests)
-        run: cd air-simulator && cargo +stable clippy --locked --target host-tuple --lib --tests -- -D clippy::all -W clippy::pedantic
+        run: cd air-simulator && cargo clippy --locked --target host-tuple --lib --tests -- -D clippy::all -W clippy::pedantic
 
       - name: Run tests (Air simulator)
         run: make -C air-simulator test
@@ -174,7 +172,10 @@ jobs:
 
       - name: Setup | Rust
         if: ${{ !matrix.xtensa }}
-        run: cd ruuvi2mqtt-esp32 && rustup toolchain install
+        run: |
+          cd ruuvi2mqtt-esp32
+          rustup toolchain install
+          echo "RUSTUP_TOOLCHAIN=$(rustup show active-toolchain | cut -d' ' -f1)" >> "$GITHUB_ENV"
 
       - name: Setup | Rust (Xtensa)
         if: ${{ matrix.xtensa }}
@@ -262,9 +263,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup | Rust
-        uses: dtolnay/rust-toolchain@d1031067263f94b142dd6c0ce24c5eb9d02d52a0
-        with:
-          toolchain: stable
+        run: rustup toolchain install
 
       - name: Setup | Cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -302,9 +301,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup | Rust
-        uses: dtolnay/rust-toolchain@d1031067263f94b142dd6c0ce24c5eb9d02d52a0
-        with:
-          toolchain: stable
+        run: rustup toolchain install
 
       - name: Setup | Cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -378,9 +375,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup | Rust
-        uses: dtolnay/rust-toolchain@d1031067263f94b142dd6c0ce24c5eb9d02d52a0
-        with:
-          toolchain: stable
+        run: rustup toolchain install
 
       - name: Read the version
         id: version

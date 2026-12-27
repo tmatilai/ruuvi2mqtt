@@ -71,7 +71,7 @@ export CARGO_TARGET_DIR ?= target/$(CHIP)
 export CARGO_WORKSPACE_DIR ?= $(CURDIR)
 CARGO := cargo $(TOOLCHAIN)
 
-HOST_CARGO := cargo +stable
+HOST_CARGO := cargo +$(shell awk -F'"' '/^channel/ { print $$2 }' ../rust-toolchain.toml)
 HOST_TARGET := --target host-tuple
 
 .DEFAULT_GOAL := help
